@@ -8,7 +8,13 @@
   Accordion, AccordionSummary, AccordionDetails
 } from "@mui/material";
 import { Divider } from "@mui/material";
-import { Checkbox, FormControlLabel, Tooltip, Collapse } from "@mui/material";
+import {
+  Checkbox,
+  FormControlLabel,
+  Tooltip,
+  Collapse,
+  Switch
+} from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import DeleteIcon from "@mui/icons-material/Delete";
 import CloseIcon from "@mui/icons-material/Close";
@@ -18,6 +24,10 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore"; // 🟢 IMPORT ADIC
   import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
   import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
   import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import DirectionsCarIcon from '@mui/icons-material/DirectionsCar';
+import HomeWorkIcon from '@mui/icons-material/HomeWork';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate';
   import { db } from "../firebaseConfig";
   import { doc, getDoc, setDoc, onSnapshot, updateDoc, collection, getDocs, query, where } from "firebase/firestore";
   import { CircularProgress } from "@mui/material";
@@ -710,7 +720,678 @@ function ItemCard({
   );
 }
 
-  export default function FichaPersonagem({ user, fichaId, isMestre }) {
+// 🟢 CARD DE VEÍCULO / IMÓVEL EXPANSÍVEL
+function ItemEspecialCard({
+  item,
+  tipo,
+  isMestre,
+  onAtualizar,
+  onRemover,
+  onUploadImagem,
+  onAbrirImagem
+}) {
+  const [expandido, setExpandido] = useState(false);
+  const [novaParteNome, setNovaParteNome] = useState("");
+const abrirImagem = (url) => {
+  if (!url) return;
+  onAbrirImagem?.(url);
+};
+  const durabilidadePercent = Math.max(0, Math.min(100, item.durabilidade ?? 100)) / 100;
+  const barColor = durabilidadePercent > 0.66 ? '#4caf50' : durabilidadePercent > 0.33 ? '#ff9800' : '#f44336';
+const economia = item.economia || {
+  custo: 0,
+  rendimento: 0,
+  periodicidade: "mensal",
+  descricaoCusto: "",
+  descricaoRendimento: "",
+  ativo: false
+};
+
+const atualizarEconomia = (campo, valor) => {
+  onAtualizar("economia", {
+    ...economia,
+    [campo]: valor
+  });
+};
+
+const handleUploadImagem = async (e, indexParte = null) => {
+  const file = e.target.files?.[0];
+
+  if (!file) return;
+
+  try {
+    const url = await onUploadImagem(file);
+
+    if (!url) return;
+
+    if (indexParte !== null) {
+      const novasPartes = [...(item.partes || [])];
+
+      novasPartes[indexParte] = {
+        ...novasPartes[indexParte],
+        imagem: url
+      };
+
+      onAtualizar("partes", novasPartes);
+
+    } else {
+      onAtualizar("imagemPrincipal", url);
+    }
+
+  } catch (erro) {
+    console.error("Erro ao atualizar imagem:", erro);
+    alert("Erro ao atualizar imagem.");
+  } finally {
+    e.target.value = "";
+  }
+};
+
+
+  const adicionarParte = () => {
+    if (!novaParteNome) return;
+    const novasPartes = [...(item.partes || []), { nome: novaParteNome, imagem: "" }];
+    onAtualizar("partes", novasPartes);
+    setNovaParteNome("");
+  };
+
+  const removerParte = (index) => {
+    const novasPartes = item.partes.filter((_, i) => i !== index);
+    onAtualizar("partes", novasPartes);
+  };
+
+  return (
+    <Paper
+      elevation={0}
+      sx={{
+        mb: 1, bgcolor: '#1a1a2e',
+        border: expandido ? '1px solid #00e0ff88' : '1px solid #334155',
+        borderRadius: 2, overflow: 'hidden',
+        transition: 'border-color 0.25s ease, box-shadow 0.25s ease',
+        boxShadow: expandido ? '0 0 18px rgba(0,224,255,0.15)' : 'none',
+      }}
+    >
+      <Box onClick={() => setExpandido(!expandido)} sx={{ p: 1, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 1.2, bgcolor: expandido ? 'rgba(0,224,255,0.05)' : 'transparent' }}>
+        <Box sx={{ width: 60, height: 60, minWidth: 60, borderRadius: 1.5, overflow: 'hidden', bgcolor: '#0f172a', border: '1px solid #334155', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
+{item.imagemPrincipal ? (
+  <img
+    src={item.imagemPrincipal}
+    alt={item.nome}
+    onClick={(e) => {
+      e.stopPropagation();
+      abrirImagem(item.imagemPrincipal);
+    }}
+    style={{
+      width: '100%',
+      height: '100%',
+      objectFit: 'cover',
+      cursor: 'zoom-in'
+    }}
+  />
+) : (
+            <Typography sx={{ fontSize: '2rem', opacity: 0.5 }}>{tipo === 'veiculo' ? '🚗' : '🏠'}</Typography>
+          )}
+          <IconButton component="label" size="small" onClick={(e) => e.stopPropagation()} sx={{ position: 'absolute', bottom: 0, right: 0, bgcolor: 'rgba(0,0,0,0.7)', borderRadius: '4px 0 0 0', p: 0.2, color: '#fff', '&:hover': { bgcolor: 'rgba(0,224,255,0.9)', color: '#000' } }}>
+            <span style={{ fontSize: '0.8rem' }}>📷</span>
+            <input type="file" accept="image/*" hidden onChange={(e) => handleUploadImagem(e)} />
+          </IconButton>
+        </Box>
+
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography sx={{ color: '#fff', fontWeight: 700, fontSize: '1rem' }}>
+            {item.nome || (tipo === 'veiculo' ? "Novo Veículo" : "Novo Imóvel")}
+          </Typography>
+          <Box sx={{ display: 'flex', gap: 1, mt: 0.5, flexWrap: 'wrap' }}>
+            <Chip label={`💰 ${item.valor || 0}`} size="small" sx={{ height: 20, fontSize: '0.65rem', bgcolor: '#0f172a', color: '#facc15', border: '1px solid #334155' }} />
+            <Chip label={`🔧 ${item.durabilidade ?? 100}%`} size="small" sx={{ height: 20, fontSize: '0.65rem', bgcolor: '#0f172a', color: barColor, border: '1px solid #334155' }} />
+            {tipo === 'veiculo' && <Chip label={`⛽ ${item.combustivel ?? 100}%`} size="small" sx={{ height: 20, fontSize: '0.65rem', bgcolor: '#0f172a', color: '#00e0ff', border: '1px solid #334155' }} />}
+            {tipo === 'veiculo' && <Chip label={item.categoriaVeiculo || "Futurista"} size="small" sx={{ height: 20, fontSize: '0.65rem', bgcolor: '#a855f722', color: '#a855f7', border: '1px solid #a855f755' }} />}
+          </Box>
+        </Box>
+        <Typography sx={{ color: expandido ? '#00e0ff' : '#94a3b8', fontSize: '1rem', transform: expandido ? 'rotate(90deg)' : 'rotate(0deg)', transition: '0.25s' }}>▶</Typography>
+      </Box>
+
+<Collapse in={expandido} timeout={220}>
+  <Box
+    sx={{
+      p: { xs: 1.5, sm: 2 },
+      borderTop: '1px solid #334155',
+      background: 'linear-gradient(145deg, #080d1b 0%, #111827 55%, #10152b 100%)'
+    }}
+  >
+
+    {/* PAINEL VISUAL PRINCIPAL */}
+    <Box
+      sx={{
+        p: 1,
+        mb: 2,
+        borderRadius: 3,
+        background: 'linear-gradient(135deg, #00e0ff55, #a855f755, #00e0ff22)',
+        boxShadow: '0 0 22px #00e0ff22, 0 0 30px #a855f722'
+      }}
+    >
+      <Box
+        sx={{
+          borderRadius: 2,
+          overflow: 'hidden',
+          background: '#080d1b',
+          border: '1px solid #00e0ff66'
+        }}
+      >
+        {item.imagemPrincipal ? (
+          <Box
+            onClick={() => abrirImagem(item.imagemPrincipal)}
+            sx={{
+              width: '100%',
+              height: { xs: 190, sm: 300 },
+              cursor: 'zoom-in',
+              position: 'relative',
+              overflow: 'hidden',
+              '&:hover img': {
+                transform: 'scale(1.035)'
+              },
+              '&:hover .zoom-hint': {
+                opacity: 1
+              }
+            }}
+          >
+            <img
+              src={item.imagemPrincipal}
+              alt={item.nome || 'Imagem principal'}
+              style={{
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+                transition: 'transform 0.4s ease'
+              }}
+            />
+
+            <Box
+              className="zoom-hint"
+              sx={{
+                position: 'absolute',
+                right: 12,
+                bottom: 12,
+                px: 1.5,
+                py: 0.7,
+                borderRadius: 2,
+                color: '#fff',
+                background: '#020617dd',
+                border: '1px solid #00e0ff88',
+                opacity: { xs: 1, sm: 0.7 },
+                transition: 'opacity 0.2s'
+              }}
+            >
+              <Typography sx={{ fontSize: '0.75rem' }}>
+                <escape>🔍</escape> Ampliar imagem
+              </Typography>
+            </Box>
+          </Box>
+        ) : (
+          <Box
+            sx={{
+              height: { xs: 150, sm: 220 },
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: '#64748b'
+            }}
+          >
+            <Typography>
+              {tipo === 'veiculo'
+                ? '🚗 Nenhuma imagem principal'
+                : '🏠 Nenhuma imagem principal'}
+            </Typography>
+          </Box>
+        )}
+
+        <Box
+          sx={{
+            px: 1.5,
+            py: 1,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 1,
+            background: 'linear-gradient(90deg, #0f172a, #172554)'
+          }}
+        >
+          <Typography
+            sx={{
+              color: '#00e0ff',
+              fontSize: '0.72rem',
+              fontWeight: 900,
+              letterSpacing: 1
+            }}
+          >
+            {tipo === 'veiculo' ? 'VISÃO DO VEÍCULO' : 'VISÃO DO IMÓVEL'}
+          </Typography>
+
+          <Chip
+            size="small"
+            label={item.situacao || 'proprio'}
+            sx={{
+              color: '#c4b5fd',
+              background: '#a855f722',
+              border: '1px solid #a855f766'
+            }}
+          />
+        </Box>
+      </Box>
+    </Box>
+
+    {/* BARRAS DE ESTADO */}
+    <Grid container spacing={1.5} sx={{ mb: 2 }}>
+
+      {/* DURABILIDADE */}
+      <Grid size={{ xs: 12, sm: tipo === 'veiculo' ? 6 : 12 }}>
+        <Box
+          sx={{
+            p: 1.5,
+            borderRadius: 2,
+            background: '#0b1224',
+            border: '1px solid #a855f755',
+            boxShadow: 'inset 0 0 14px #a855f711'
+          }}
+        >
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
+            <Typography sx={{ color: '#c4b5fd', fontSize: '0.72rem', fontWeight: 900 }}>
+              🔧 DURABILIDADE
+            </Typography>
+
+            <Typography sx={{ color: barColor, fontWeight: 900 }}>
+              {Math.round(durabilidadePercent * 100)}%
+            </Typography>
+          </Box>
+
+          <Box
+            sx={{
+              height: 13,
+              borderRadius: 10,
+              overflow: 'hidden',
+              background: '#020617',
+              border: '1px solid #475569'
+            }}
+          >
+            <Box
+              sx={{
+                width: `${durabilidadePercent * 100}%`,
+                height: '100%',
+                borderRadius: 10,
+                background: `linear-gradient(90deg, ${barColor}99, ${barColor})`,
+                boxShadow: `0 0 12px ${barColor}`,
+                transition: 'width 0.4s ease'
+              }}
+            />
+          </Box>
+        </Box>
+      </Grid>
+
+      {/* COMBUSTÍVEL */}
+      {tipo === 'veiculo' && (
+        <Grid size={{ xs: 12, sm: 6 }}>
+          <Box
+            sx={{
+              p: 1.5,
+              borderRadius: 2,
+              background: '#0b1224',
+              border: '1px solid #00e0ff66',
+              boxShadow: 'inset 0 0 14px #00e0ff11'
+            }}
+          >
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
+              <Typography sx={{ color: '#00e0ff', fontSize: '0.72rem', fontWeight: 900 }}>
+                ⛽ COMBUSTÍVEL
+              </Typography>
+
+              <Typography sx={{ color: '#00e0ff', fontWeight: 900 }}>
+                {Math.max(0, Math.min(100, Number(item.combustivel ?? 100)))}%
+              </Typography>
+            </Box>
+
+            <Box
+              sx={{
+                height: 13,
+                borderRadius: 10,
+                overflow: 'hidden',
+                background: '#020617',
+                border: '1px solid #475569'
+              }}
+            >
+              <Box
+                sx={{
+                  width: `${Math.max(0, Math.min(100, Number(item.combustivel ?? 100)))}%`,
+                  height: '100%',
+                  borderRadius: 10,
+                  background: 'linear-gradient(90deg, #0891b2, #22d3ee)',
+                  boxShadow: '0 0 12px #00e0ff',
+                  transition: 'width 0.4s ease'
+                }}
+              />
+            </Box>
+          </Box>
+        </Grid>
+      )}
+    </Grid>
+
+    <Grid container spacing={2}>
+  <Grid size={{ xs: 12, sm: 8 }}>
+    <Typography sx={{ color: '#94a3b8', fontSize: '0.7rem', fontWeight: 700, mb: 0.5 }}>NOME</Typography>
+    <TextField fullWidth size="small" value={item.nome || ""} onChange={(e) => onAtualizar("nome", e.target.value)} sx={{ bgcolor: '#0f172a', mb: 1.5, input: { color: '#fff' } }} />
+
+    <Typography sx={{ color: '#94a3b8', fontSize: '0.7rem', fontWeight: 700, mb: 0.5 }}>DESCRIÇÃO</Typography>
+    <TextField fullWidth multiline rows={3} size="small" value={item.descricao || ""} onChange={(e) => onAtualizar("descricao", e.target.value)} sx={{ bgcolor: '#0f172a', mb: 1.5, textarea: { color: '#cbd5e1' } }} />
+  </Grid>
+
+  <Grid size={{ xs: 12, sm: 4 }}>
+              <Typography sx={{ color: '#94a3b8', fontSize: '0.7rem', fontWeight: 700, mb: 0.5 }}>VALOR (💰)</Typography>
+              <TextField fullWidth type="number" size="small" value={item.valor || 0} onChange={(e) => onAtualizar("valor", Number(e.target.value))} sx={{ bgcolor: '#0f172a', mb: 1.5, input: { color: '#facc15' } }} />
+
+
+              <Typography sx={{ color: '#94a3b8', fontSize: '0.7rem', fontWeight: 700, mb: 0.5 }}>DURABILIDADE (%)</Typography>
+              <TextField fullWidth type="number" size="small" value={item.durabilidade ?? 100} onChange={(e) => onAtualizar("durabilidade", Math.min(100, Math.max(0, Number(e.target.value))))} sx={{ bgcolor: '#0f172a', mb: 1.5, input: { color: barColor } }} />
+              {tipo === 'veiculo' && (
+                <>
+                  <Typography sx={{ color: '#94a3b8', fontSize: '0.7rem', fontWeight: 700, mb: 0.5 }}>COMBUSTÍVEL (%)</Typography>
+                  <TextField fullWidth type="number" size="small" value={item.combustivel ?? 100} onChange={(e) => onAtualizar("combustivel", Math.min(100, Math.max(0, Number(e.target.value))))} sx={{ bgcolor: '#0f172a', mb: 1.5, input: { color: '#00e0ff' } }} />
+                  <Typography sx={{ color: '#94a3b8', fontSize: '0.7rem', fontWeight: 700, mb: 0.5 }}>CATEGORIA</Typography>
+                  <FormControl fullWidth size="small" sx={{ bgcolor: '#0f172a' }}>
+                    <Select value={item.categoriaVeiculo || "Futurista"} onChange={(e) => onAtualizar("categoriaVeiculo", e.target.value)} sx={{ color: '#a855f7' }}>
+                      <MenuItem value="Futurista">Futurista</MenuItem>
+                      <MenuItem value="Mad Max">Mad Max</MenuItem>
+                      <MenuItem value="Retrô">Retrô</MenuItem>
+                      <MenuItem value="Steampunk">Steampunk</MenuItem>
+                    </Select>
+                  </FormControl>
+                </>
+              )}
+            </Grid>
+</Grid>
+
+<Divider sx={{ my: 2, borderColor: '#334155' }} />
+
+<Box sx={{
+  p: 2,
+  mb: 2,
+  bgcolor: 'rgba(250,204,21,0.05)',
+  border: '1px solid rgba(250,204,21,0.3)',
+  borderRadius: 2
+}}>
+  <Typography sx={{ color: '#facc15', fontWeight: 800, mb: 1.5 }}>
+    💰 ECONOMIA E POSSE
+  </Typography>
+
+  <Grid container spacing={2}>
+    <Grid size={{ xs: 12, sm: 6 }}>
+      <Typography sx={{ color: '#94a3b8', fontSize: '0.7rem', mb: 0.5 }}>
+        SITUAÇÃO
+      </Typography>
+      <Select
+        fullWidth
+        size="small"
+        value={item.situacao || "proprio"}
+        disabled={!isMestre}
+        onChange={(e) => onAtualizar("situacao", e.target.value)}
+        sx={{ color: '#fff', bgcolor: '#0f172a' }}
+      >
+        <MenuItem value="proprio">Próprio</MenuItem>
+        <MenuItem value="alugado">Alugado</MenuItem>
+        <MenuItem value="emprestado">Emprestado</MenuItem>
+      </Select>
+    </Grid>
+
+    <Grid size={{ xs: 12, sm: 6 }}>
+      <Typography sx={{ color: '#94a3b8', fontSize: '0.7rem', mb: 0.5 }}>
+        ECONOMIA ATIVA?
+      </Typography>
+      <Select
+        fullWidth
+        size="small"
+        value={economia.ativo ? "sim" : "nao"}
+        disabled={!isMestre}
+        onChange={(e) => atualizarEconomia("ativo", e.target.value === "sim")}
+        sx={{ color: '#fff', bgcolor: '#0f172a' }}
+      >
+        <MenuItem value="sim">Sim</MenuItem>
+        <MenuItem value="nao">Não</MenuItem>
+      </Select>
+    </Grid>
+
+    <Grid size={{ xs: 12, sm: 6 }}>
+      <Typography sx={{ color: '#ef4444', fontSize: '0.7rem', mb: 0.5 }}>
+        CUSTO POR PERÍODO
+      </Typography>
+      <TextField
+        fullWidth
+        type="number"
+        size="small"
+        disabled={!isMestre}
+        value={economia.custo ?? 0}
+        onChange={(e) => atualizarEconomia("custo", Number(e.target.value))}
+        sx={{ bgcolor: '#0f172a', input: { color: '#ef4444' } }}
+      />
+    </Grid>
+
+    <Grid size={{ xs: 12, sm: 6 }}>
+      <Typography sx={{ color: '#4ade80', fontSize: '0.7rem', mb: 0.5 }}>
+        RENDIMENTO POR PERÍODO
+      </Typography>
+      <TextField
+        fullWidth
+        type="number"
+        size="small"
+        disabled={!isMestre}
+        value={economia.rendimento ?? 0}
+        onChange={(e) => atualizarEconomia("rendimento", Number(e.target.value))}
+        sx={{ bgcolor: '#0f172a', input: { color: '#4ade80' } }}
+      />
+    </Grid>
+
+    <Grid size={{ xs: 12 }}>
+      <Typography sx={{ color: '#94a3b8', fontSize: '0.7rem', mb: 0.5 }}>
+        PERIODICIDADE
+      </Typography>
+      <Select
+        fullWidth
+        size="small"
+        value={economia.periodicidade || "mensal"}
+        disabled={!isMestre}
+        onChange={(e) => atualizarEconomia("periodicidade", e.target.value)}
+        sx={{ color: '#fff', bgcolor: '#0f172a' }}
+      >
+        <MenuItem value="diaria">Diária</MenuItem>
+        <MenuItem value="semanal">Semanal</MenuItem>
+        <MenuItem value="mensal">Mensal</MenuItem>
+        <MenuItem value="anual">Anual</MenuItem>
+      </Select>
+    </Grid>
+
+    <Grid size={{ xs: 12, sm: 6 }}>
+      <Typography sx={{ color: '#94a3b8', fontSize: '0.7rem', mb: 0.5 }}>
+        DESCRIÇÃO DO CUSTO
+      </Typography>
+      <TextField
+        fullWidth
+        multiline
+        rows={2}
+        size="small"
+        disabled={!isMestre}
+        value={economia.descricaoCusto || ""}
+        onChange={(e) => atualizarEconomia("descricaoCusto", e.target.value)}
+        placeholder="Ex.: manutenção, impostos, contas..."
+        sx={{ bgcolor: '#0f172a', textarea: { color: '#fff' } }}
+      />
+    </Grid>
+
+    <Grid size={{ xs: 12, sm: 6 }}>
+      <Typography sx={{ color: '#94a3b8', fontSize: '0.7rem', mb: 0.5 }}>
+        DESCRIÇÃO DO RENDIMENTO
+      </Typography>
+      <TextField
+        fullWidth
+        multiline
+        rows={2}
+        size="small"
+        disabled={!isMestre}
+        value={economia.descricaoRendimento || ""}
+        onChange={(e) => atualizarEconomia("descricaoRendimento", e.target.value)}
+        placeholder="Ex.: aluguel, trabalho, produção..."
+        sx={{ bgcolor: '#0f172a', textarea: { color: '#fff' } }}
+      />
+    </Grid>
+  </Grid>
+
+  <Typography sx={{ color: '#64748b', fontSize: '0.7rem', mt: 1 }}>
+    Os valores são lançados na carteira Bolso do personagem dono desta ficha.
+  </Typography>
+</Box>
+          
+          <Typography sx={{ color: '#00e0ff', fontSize: '0.8rem', fontWeight: 700, mb: 1 }}>
+            {tipo === 'veiculo' ? "🔧 PARTES DO VEÍCULO" : "🛋️ CÔMODOS DO IMÓVEL"}
+          </Typography>
+<Box
+  sx={{
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fill, minmax(125px, 1fr))',
+    gap: 1.5,
+    mb: 2
+  }}
+>
+  {(item.partes || []).map((parte, idx) => (
+    <Box
+      key={idx}
+      sx={{
+        position: 'relative',
+        minWidth: 0,
+        p: '2px',
+        borderRadius: 2,
+        background: 'linear-gradient(135deg, #00e0ff, #a855f7, #00e0ff)',
+        boxShadow: '0 0 12px #00e0ff22',
+        transition: 'transform 0.2s ease, box-shadow 0.2s ease',
+        '&:hover': {
+          transform: 'translateY(-3px)',
+          boxShadow: '0 0 18px #00e0ff66, 0 0 18px #a855f744'
+        }
+      }}
+    >
+      <Box
+        sx={{
+          height: '100%',
+          borderRadius: 1.8,
+          overflow: 'hidden',
+          background: '#080d1b'
+        }}
+      >
+        <Box
+          onClick={() => abrirImagem(parte.imagem)}
+          sx={{
+            height: 105,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            background: '#020617',
+            cursor: parte.imagem ? 'zoom-in' : 'default',
+            overflow: 'hidden'
+          }}
+        >
+          {parte.imagem ? (
+            <img
+              src={parte.imagem}
+              alt={parte.nome || 'Parte'}
+              style={{
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+                transition: 'transform 0.3s ease'
+              }}
+            />
+          ) : (
+            <Typography sx={{ color: '#64748b', fontSize: '1.8rem' }}>
+              🖼️
+            </Typography>
+          )}
+        </Box>
+
+        <Typography
+          sx={{
+            color: '#cbd5e1',
+            fontSize: '0.72rem',
+            textAlign: 'center',
+            p: 1,
+            minHeight: 38,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+            borderTop: '1px solid #00e0ff44'
+          }}
+        >
+          {parte.nome}
+        </Typography>
+
+        <IconButton
+          component="label"
+          size="small"
+          onClick={(e) => e.stopPropagation()}
+          sx={{
+            position: 'absolute',
+            top: 7,
+            right: 7,
+            bgcolor: '#020617dd',
+            border: '1px solid #00e0ff88',
+            color: '#00e0ff',
+            p: 0.5,
+            '&:hover': {
+              bgcolor: '#00e0ff',
+              color: '#020617'
+            }
+          }}
+        >
+          <span style={{ fontSize: '0.75rem' }}>📷</span>
+          <input
+            type="file"
+            accept="image/*"
+            hidden
+            onChange={(e) => handleUploadImagem(e, idx)}
+          />
+        </IconButton>
+
+        <IconButton
+          size="small"
+          onClick={() => removerParte(idx)}
+          sx={{
+            position: 'absolute',
+            top: 7,
+            left: 7,
+            bgcolor: '#450a0acc',
+            border: '1px solid #ef4444',
+            p: 0.4,
+            color: '#fff',
+            '&:hover': { bgcolor: '#ef4444' }
+          }}
+        >
+          <CloseIcon sx={{ fontSize: 14 }} />
+        </IconButton>
+      </Box>
+    </Box>
+  ))}
+</Box>
+
+          <Box sx={{ display: 'flex', gap: 1 }}>
+            <TextField size="small" placeholder="Nome da parte/cômodo..." value={novaParteNome} onChange={(e) => setNovaParteNome(e.target.value)} sx={{ flex: 1, bgcolor: '#0f172a', input: { color: '#fff' } }} />
+            <Button variant="outlined" onClick={adicionarParte} sx={{ color: '#00e0ff', borderColor: '#00e0ff' }}>Adicionar</Button>
+          </Box>
+
+          <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 3 }}>
+            <Button size="small" variant="outlined" color="error" startIcon={<DeleteIcon />} onClick={() => { if (window.confirm(`Remover "${item.nome || 'item'}"?`)) onRemover(); }}>
+              Remover {tipo === 'veiculo' ? "Veículo" : "Imóvel"}
+            </Button>
+          </Box>
+        </Box>
+      </Collapse>
+    </Paper>
+  );
+}
+
+export default function FichaPersonagem({ user, fichaId, isMestre }) {
     // 🟢 ESTILOS CSS PARA ANIMAÇÕES
 useEffect(() => {
   const styleSheet = document.createElement("style");
@@ -874,9 +1555,12 @@ const nivel = hud?.xpMap?.[fichaId]?.level ?? 1;
       caracteristicas: "",
       imagemPersonagem: "",
       imagens: [],
-  imagemPrincipalIndex: 0,
+      imagemPrincipalIndex: 0,
+      galeriaConfig: [],
       background: "",
-  tipoAura: "",
+      tipoAura: "",
+      tipoAuraConfirmada: false,
+      tipoAuraModo: "",
 
 
       atributos: {
@@ -911,6 +1595,8 @@ const nivel = hud?.xpMap?.[fichaId]?.level ?? 1;
       equipamentos: [],
       vestes: [],
       diversos: [],
+      veiculos: [],
+      imoveis: [],
             inventariosSecundarios: [],  // 🟢 NOVO
       anotacoes: "",
       dono: user?.email || "",
@@ -939,6 +1625,7 @@ const nivel = hud?.xpMap?.[fichaId]?.level ?? 1;
     "Déspota",
     "Ás",
   ];
+
 
 const SEASONS = ["Primavera", "Verão", "Outono", "Inverno"];
 
@@ -1482,6 +2169,88 @@ const [modalNovaCarteiraOpen, setModalNovaCarteiraOpen] = useState(false);
 const [editandoCarteira, setEditandoCarteira] = useState(null);
 const EMOJIS_CARTEIRA = ["👛", "💰", "💳", "💎", "🏦", "🎒", "📦", "🗝️", "💵", "🪙", "🧾", "🛍️"];
 const [modalGaleriaOpen, setModalGaleriaOpen] = useState(false);
+
+// 🟣 SISTEMA DE ESCOLHA E SORTEIO DE AURA
+const [auraSorteioAtivo, setAuraSorteioAtivo] = useState(false);
+const [auraSorteioFinalizado, setAuraSorteioFinalizado] = useState(false);
+const [auraPreview, setAuraPreview] = useState("");
+const [auraSalvando, setAuraSalvando] = useState(false);
+
+// 🟣 AURAS DEFINIDAS MANUALMENTE PELO MESTRE
+const [aurasDefinidasPeloMestre, setAurasDefinidasPeloMestre] = useState([]);
+
+// Atualiza em tempo real as categorias reservadas pelo Mestre.
+useEffect(() => {
+  const cancelar = onSnapshot(
+    collection(db, "fichas"),
+    (snapshot) => {
+      const reservadas = snapshot.docs
+        .filter((documento) => documento.id !== fichaId)
+        .map((documento) => documento.data())
+        .filter(
+          (dados) =>
+            dados.tipoAura &&
+            dados.tipoAuraConfirmada === true &&
+            dados.tipoAuraModo === "mestre"
+        )
+        .map((dados) => dados.tipoAura);
+
+      setAurasDefinidasPeloMestre([...new Set(reservadas)]);
+    },
+    (erro) => {
+      console.error("Erro ao consultar Auras reservadas:", erro);
+    }
+  );
+
+  return () => cancelar();
+}, [fichaId]);
+
+// O Mestre pode utilizar todas as categorias.
+// Jogadores não podem escolher categorias já definidas manualmente pelo Mestre.
+const tiposAuraDisponiveis = useMemo(() => {
+  if (isMestre) return TIPOS_AURA;
+
+  return TIPOS_AURA.filter(
+    (tipo) => !aurasDefinidasPeloMestre.includes(tipo)
+  );
+}, [isMestre, aurasDefinidasPeloMestre]);
+
+// 🟣 SORTEADOR AUTOMÁTICO COM TEMPO LIMITADO
+useEffect(() => {
+  if (!auraSorteioAtivo) return;
+
+  if (!tiposAuraDisponiveis.length) {
+    setAuraSorteioAtivo(false);
+    return;
+  }
+
+  const sortearPreview = () => {
+    const indice = Math.floor(
+      Math.random() * tiposAuraDisponiveis.length
+    );
+
+    setAuraPreview(tiposAuraDisponiveis[indice]);
+  };
+
+  // Primeiro resultado imediato.
+  sortearPreview();
+
+  // Animação durante o sorteio.
+  const intervalo = setInterval(sortearPreview, 90);
+
+  // Encerra automaticamente após 3 segundos.
+  const encerramento = setTimeout(() => {
+    clearInterval(intervalo);
+    setAuraSorteioAtivo(false);
+    setAuraSorteioFinalizado(true);
+  }, 3000);
+
+  return () => {
+    clearInterval(intervalo);
+    clearTimeout(encerramento);
+  };
+}, [auraSorteioAtivo, tiposAuraDisponiveis]);
+
 const [modalTransferenciaOpen, setModalTransferenciaOpen] = useState(false);
 const [modalPagamentoOpen, setModalPagamentoOpen] = useState(false);
 const [jogadorSelecionado, setJogadorSelecionado] = useState("");
@@ -1587,7 +2356,11 @@ useEffect(() => {
   return () => unsub();
 }, [fichaId]);
 const [modalInventarioOpen, setModalInventarioOpen] = useState(false);
-const [abaAtiva, setAbaAtiva] = useState("equipamentos"); // equipamentos, vestes, diversos
+const [abaAtiva, setAbaAtiva] = useState("equipamentos"); // equipamentos, vestes, diversos, veiculos, imoveis
+const [modalVeiculoOpen, setModalVeiculoOpen] = useState(false);
+const [veiculoEditando, setVeiculoEditando] = useState(null);
+const [modalImovelOpen, setModalImovelOpen] = useState(false);
+const [imovelEditando, setImovelEditando] = useState(null);
 // 🟢 NOVOS: cards expansíveis de item
 const [itemExpandido, setItemExpandido] = useState(null); // chave única "categoria-idx"
 const [modalEditarItemOpen, setModalEditarItemOpen] = useState(false);
@@ -2451,6 +3224,205 @@ setRestauracaoLiberada(dados.restauracaoLiberada || false);
       setFicha((p) => ({ ...p, [chave]: valor }));
       dirtyFieldsRef.current[chave] = true;
     }
+    // 🟣 CONFIRMAR OU ALTERAR TIPO DE AURA
+async function confirmarTipoAura(tipo, modo = "manual") {
+  if (auraSalvando || !fichaId) return;
+
+  // Jogador não pode alterar uma Aura já confirmada.
+  const auraTravada =
+    !!ficha?.tipoAura && ficha?.tipoAuraConfirmada !== false;
+
+if (!isMestre && auraTravada) return;
+if (!tipo && !isMestre) return;
+
+// Impede o jogador de escolher uma categoria reservada pelo Mestre.
+if (!isMestre && !tiposAuraDisponiveis.includes(tipo)) {
+  alert("Essa categoria de Aura não está mais disponível.");
+  return;
+}
+
+  setAuraSalvando(true);
+
+  try {
+    const dadosAura = {
+      tipoAura: tipo,
+      tipoAuraConfirmada: !!tipo,
+      tipoAuraModo: modo,
+    };
+
+    await setDoc(
+      doc(db, "fichas", fichaId),
+      dadosAura,
+      { merge: true }
+    );
+
+    setFicha((prev) => ({
+      ...prev,
+      ...dadosAura,
+    }));
+
+    setAuraSorteioAtivo(false);
+    setAuraPreview("");
+
+  } catch (erro) {
+    console.error("Erro ao salvar Aura:", erro);
+    alert("Não foi possível salvar a Aura.");
+  } finally {
+    setAuraSalvando(false);
+  }
+}
+
+// 🖼️ OBTER GALERIA NA ORDEM SALVA
+function obterGaleriaOrdenada() {
+  const imagens = ficha?.imagens || [];
+  const config = ficha?.galeriaConfig || [];
+
+  return [...imagens].sort((a, b) => {
+    const ordemA =
+      config.find((item) => item.url === a)?.ordem ??
+      imagens.indexOf(a);
+
+    const ordemB =
+      config.find((item) => item.url === b)?.ordem ??
+      imagens.indexOf(b);
+
+    return ordemA - ordemB;
+  });
+}
+
+// 🖼️ SALVAR CONFIGURAÇÃO DA GALERIA
+async function salvarConfigGaleria(novaConfig) {
+  setFicha((prev) => ({
+    ...prev,
+    galeriaConfig: novaConfig,
+  }));
+
+  await setDoc(
+    doc(db, "fichas", fichaId),
+    { galeriaConfig: novaConfig },
+    { merge: true }
+  );
+}
+
+// 🖼️ PERSONALIZAR NOME DA IMAGEM
+async function salvarNomeGaleria(url, nome) {
+  const config = [...(ficha.galeriaConfig || [])];
+
+  const indice = config.findIndex((item) => item.url === url);
+
+  if (indice >= 0) {
+    config[indice] = {
+      ...config[indice],
+      nome: nome.trim() || "Imagem sem nome",
+    };
+  } else {
+    config.push({
+      url,
+      nome: nome.trim() || "Imagem sem nome",
+      ordem: ficha.imagens.indexOf(url),
+    });
+  }
+
+  await salvarConfigGaleria(config);
+}
+
+// 🖼️ REORGANIZAR IMAGENS ARRASTANDO
+async function reordenarGaleria(urlOrigem, urlDestino) {
+  if (!urlOrigem || !urlDestino || urlOrigem === urlDestino) return;
+
+  const imagensOrdenadas = obterGaleriaOrdenada();
+
+  const origem = imagensOrdenadas.indexOf(urlOrigem);
+  const destino = imagensOrdenadas.indexOf(urlDestino);
+
+  if (origem < 0 || destino < 0) return;
+
+  const novasImagens = [...imagensOrdenadas];
+  const [movida] = novasImagens.splice(origem, 1);
+
+  novasImagens.splice(destino, 0, movida);
+
+  const configAtual = ficha.galeriaConfig || [];
+
+  const novaConfig = novasImagens.map((url, ordem) => {
+    const anterior = configAtual.find((item) => item.url === url);
+
+    return {
+      url,
+      nome: anterior?.nome || `Imagem ${ordem + 1}`,
+      ordem,
+    };
+  });
+
+  await salvarConfigGaleria(novaConfig);
+}
+
+// 🖼️ REMOVER IMAGEM DA GALERIA
+async function removerImagemGaleria(url) {
+  const imagensAtuais = ficha.imagens || [];
+  const indiceRemovido = imagensAtuais.indexOf(url);
+
+  if (indiceRemovido < 0) return;
+
+  const novasImagens = imagensAtuais.filter((imagem) => imagem !== url);
+
+  const configAtual = (ficha.galeriaConfig || [])
+    .filter((item) => item.url !== url)
+    .map((item) => ({
+      ...item,
+      ordem: novasImagens.indexOf(item.url),
+    }));
+
+  const imagemPrincipalAtual =
+    imagensAtuais[ficha.imagemPrincipalIndex || 0];
+
+  let novoIndex = 0;
+
+  if (novasImagens.length > 0 && imagemPrincipalAtual !== url) {
+    novoIndex = Math.max(
+      0,
+      imagensAtuais.indexOf(imagemPrincipalAtual) -
+        (indiceRemovido < (ficha.imagemPrincipalIndex || 0) ? 1 : 0)
+    );
+
+    novoIndex = Math.min(novoIndex, novasImagens.length - 1);
+  }
+
+  const novaFicha = {
+    ...ficha,
+    imagens: novasImagens,
+    galeriaConfig: configAtual,
+    imagemPrincipalIndex: novoIndex,
+    imagemPersonagem: novasImagens.length
+      ? novasImagens[novoIndex]
+      : "",
+  };
+
+  setFicha(novaFicha);
+
+  await setDoc(
+    doc(db, "fichas", fichaId),
+    {
+      imagens: novasImagens,
+      galeriaConfig: configAtual,
+      imagemPrincipalIndex: novoIndex,
+      imagemPersonagem: novaFicha.imagemPersonagem,
+    },
+    { merge: true }
+  );
+}
+
+// 🖼️ ENVIAR IMAGEM PARA O CHAT
+function enviarImagemGaleria(url, nome) {
+  window.dispatchEvent(
+    new CustomEvent("reqviem:enviar-imagem-chat", {
+      detail: {
+        url,
+        nome,
+      },
+    })
+  );
+}
 function setSubCampo(obj, chave, valor) {
   setFicha((p) => {
     const novoObj = { ...p[obj], [chave]: valor };
@@ -3153,6 +4125,108 @@ const abrirModalDado = (item, tipo) => {
   setItemSelecionadoParaDado({ ...item, tipo });
   setItemDadoModalOpen(true);
 };
+// SALVAMENTO INDEPENDENTE DE VEÍCULOS E IMÓVEIS
+async function salvarListaEspecial(campo, lista) {
+  try {
+    // Garante que todos os veículos e imóveis tenham identificador único.
+    const listaComIds = (Array.isArray(lista) ? lista : []).map(
+      (item, index) => ({
+        ...item,
+
+        _uid:
+          item._uid ||
+          `${Date.now()}_${index}_${Math.random().toString(36).slice(2, 9)}`,
+
+        situacao: item.situacao || "proprio"
+      })
+    );
+
+    setFicha((prev) => ({
+      ...prev,
+      [campo]: listaComIds
+    }));
+
+    await setDoc(
+      doc(db, "fichas", fichaId),
+      { [campo]: listaComIds },
+      { merge: true }
+    );
+
+  } catch (erro) {
+    console.error(`Erro ao salvar ${campo}:`, erro);
+    alert(`Erro ao salvar ${campo}.`);
+  }
+}
+async function atualizarItemEspecial(campo, index, propriedade, valor) {
+  const lista = [...(ficha?.[campo] || [])];
+
+  if (!lista[index]) return;
+
+  lista[index] = {
+    ...lista[index],
+    [propriedade]: valor
+  };
+
+  // Uma alteração manual passa a ser o novo ponto de referência.
+  if (
+    propriedade === "durabilidade" ||
+    propriedade === "combustivel"
+  ) {
+    delete lista[index].__desgasteBase;
+  }
+
+  // Mudanças na economia não devem cobrar períodos anteriores à configuração.
+  if (propriedade === "economia") {
+    delete lista[index].__economiaIndice;
+  }
+
+  await salvarListaEspecial(campo, lista);
+}
+// UPLOAD DE IMAGENS DOS VEÍCULOS E IMÓVEIS
+
+async function enviarImagemEspecial(file) {
+  if (!file) return null;
+
+  if (!file.type.startsWith("image/")) {
+    alert("Selecione um arquivo de imagem válido.");
+    return null;
+  }
+
+  if (file.size > 32 * 1024 * 1024) {
+    alert("A imagem deve ter no máximo 32 MB.");
+    return null;
+  }
+
+  const IMGBB_API_KEY = "73fcf242ce0108665fa0c9e9de33bd50";
+
+  const formData = new FormData();
+  formData.append("image", file);
+
+  try {
+    const resposta = await fetch(
+      `https://api.imgbb.com/1/upload?key=${IMGBB_API_KEY}`,
+      {
+        method: "POST",
+        body: formData
+      }
+    );
+
+    const resultado = await resposta.json();
+
+    if (!resposta.ok || !resultado.success) {
+      throw new Error(
+        resultado.error?.message || "Falha no ImgBB."
+      );
+    }
+
+    return resultado.data.display_url || resultado.data.url;
+
+  } catch (erro) {
+    console.error("Erro no upload especial:", erro);
+    alert("Não foi possível enviar a imagem. Verifique o ImgBB.");
+    return null;
+  }
+}
 
 async function salvarFicha() {
   if (!fichaId) return alert("FichaId inválido.");
@@ -4951,9 +6025,16 @@ const pontosPericiaRestantes = pontosPericiaMax - pontosPericiaGastos + bonusBac
                       📏 {LABEL_MAP["altura"]}
                     </Typography>
                     <TextField
-                      fullWidth size="small" type="number" value={ficha.altura || "0.00"}
-                      onChange={(e) => setCampo("altura", e.target.value)}
-                      InputProps={{ endAdornment: <InputAdornment position="end">m</InputAdornment>, inputProps: { step: 0.01, min: 0 }, sx: { bgcolor: 'rgba(0,0,0,0.3)', borderRadius: 2 } }}
+fullWidth
+size="small"
+type="number"
+value={String(ficha.altura ?? "0.00").replace(",", ".")}
+onChange={(e) => setCampo("altura", e.target.value.replace(",", "."))}
+InputProps={{
+  endAdornment: <InputAdornment position="end">m</InputAdornment>,
+  inputProps: { step: 0.01, min: 0 },
+  sx: { bgcolor: 'rgba(0,0,0,0.3)', borderRadius: 2 }
+}}
                       sx={{ '& .MuiOutlinedInput-root': { '& fieldset': { borderColor: 'rgba(255,255,255,0.1)' }, '&:hover fieldset': { borderColor: 'rgba(168,85,247,0.5)' }, '&.Mui-focused fieldset': { borderColor: '#a855f7' } } }}
                     />
                   </Grid>
@@ -5614,34 +6695,263 @@ const pontosPericiaRestantes = pontosPericiaMax - pontosPericiaGastos + bonusBac
     }}>
       ⚡ HABILIDADES AURANAS
     </Typography>
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-      {!isMestre && (
-        <Typography sx={{
-          fontWeight: 'bold',
-          color: CORES_AURA[ficha.tipoAura] || "#00e0ff",
-          textShadow: `0 0 6px ${CORES_AURA[ficha.tipoAura] || "#00e0ff"}`,
-          fontSize: 14,
-        }}>
-          ✨ {ficha.tipoAura || "—"}
-        </Typography>
-      )}
-      {isMestre && (
+    <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+      {isMestre ? (
         <TextField
           select
           size="small"
+          label="Tipo de Aura"
           value={ficha.tipoAura || ""}
-          onChange={(e) => setCampo("tipoAura", e.target.value)}
+          onChange={(e) =>
+            confirmarTipoAura(e.target.value, "mestre")
+          }
           SelectProps={{ native: true }}
-          sx={{ minWidth: 160, bgcolor: "#021319", borderRadius: 1 }}
+          sx={{
+            minWidth: 170,
+            bgcolor: "#021319",
+            borderRadius: 1,
+            input: { color: "#fff" },
+            "& .MuiInputLabel-root": { color: "#00e0ff" },
+          }}
         >
           <option value=""></option>
-          {TIPOS_AURA.map((t) => (
-            <option key={t} value={t}>{t}</option>
+
+          {TIPOS_AURA.map((tipo) => (
+            <option key={tipo} value={tipo}>
+              {tipo}
+            </option>
           ))}
         </TextField>
+      ) : (
+        <Chip
+          label={
+            ficha.tipoAura
+              ? `✨ ${ficha.tipoAura}`
+              : "✨ Aura não definida"
+          }
+          sx={{
+            bgcolor: `${CORES_AURA[ficha.tipoAura] || "#00e0ff"}22`,
+            color: CORES_AURA[ficha.tipoAura] || "#00e0ff",
+            border: `1px solid ${CORES_AURA[ficha.tipoAura] || "#00e0ff"}88`,
+            fontWeight: 900,
+            boxShadow: `0 0 12px ${CORES_AURA[ficha.tipoAura] || "#00e0ff"}44`,
+          }}
+        />
       )}
     </Box>
   </Box>
+
+{/* 🟣 DESPERTAR DA AURA — JOGADORES E MESTRE */}
+{(isMestre || (!ficha.tipoAura || ficha.tipoAuraConfirmada === false)) && (
+  <Box
+    sx={{
+      mt: 2,
+      p: 2,
+      borderRadius: 3,
+      background: "linear-gradient(145deg, #111827, #090d19)",
+      border: "1px solid #a855f766",
+      boxShadow: "0 0 25px #a855f722",
+    }}
+  >
+    <Typography
+      sx={{
+        color: "#c084fc",
+        fontWeight: 900,
+        fontSize: "1.1rem",
+        textAlign: "center",
+        mb: 1,
+      }}
+    >
+      ✨ DESPERTAR DA AURA
+    </Typography>
+
+    <Typography
+      sx={{
+        color: "#94a3b8",
+        textAlign: "center",
+        fontSize: "0.85rem",
+        mb: 2,
+      }}
+    >
+      {isMestre
+        ? "O Mestre pode escolher manualmente ou utilizar o sorteador."
+        : "Escolha sua Aura ou permita que o destino decida. Após a confirmação, somente o Mestre poderá alterá-la."}
+    </Typography>
+
+    {/* RESULTADO / ANIMAÇÃO */}
+    {(auraSorteioAtivo || auraSorteioFinalizado) && (
+      <Box
+        sx={{
+          textAlign: "center",
+          py: 3,
+          mb: 2,
+          borderRadius: 3,
+          border: `2px solid ${CORES_AURA[auraPreview] || "#a855f7"}`,
+          background: `${CORES_AURA[auraPreview] || "#a855f7"}15`,
+          boxShadow: `0 0 30px ${CORES_AURA[auraPreview] || "#a855f7"}55`,
+          animation: auraSorteioAtivo
+            ? "pulse 0.4s infinite alternate"
+            : "none",
+        }}
+      >
+        <Typography sx={{ color: "#94a3b8", fontSize: 12 }}>
+          {auraSorteioAtivo
+            ? "O DESTINO ESTÁ DECIDINDO..."
+            : "✨ A AURA FOI SORTEADA!"}
+        </Typography>
+
+        <Typography
+          sx={{
+            color: CORES_AURA[auraPreview] || "#fff",
+            fontSize: "2rem",
+            fontWeight: 1000,
+            textShadow: `0 0 20px ${CORES_AURA[auraPreview] || "#fff"}`,
+            mt: 1,
+          }}
+        >
+          ✨ {auraPreview || "???"}
+        </Typography>
+      </Box>
+    )}
+
+    {/* ESCOLHA MANUAL */}
+    {!auraSorteioAtivo && !auraSorteioFinalizado && (
+      <>
+        <Typography
+          sx={{
+            color: "#cbd5e1",
+            fontWeight: 800,
+            mb: 1,
+            fontSize: 13,
+          }}
+        >
+          {isMestre ? "CATEGORIAS DE AURA" : "ESCOLHA SUA AURA"}
+        </Typography>
+
+        {tiposAuraDisponiveis.length > 0 ? (
+          <Box
+            sx={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(125px, 1fr))",
+              gap: 1,
+            }}
+          >
+            {tiposAuraDisponiveis.map((tipo) => (
+              <Button
+                key={tipo}
+                disabled={auraSalvando}
+                onClick={() =>
+                  confirmarTipoAura(
+                    tipo,
+                    isMestre ? "mestre" : "manual"
+                  )
+                }
+                sx={{
+                  minHeight: 65,
+                  color: CORES_AURA[tipo],
+                  border: `1px solid ${CORES_AURA[tipo]}88`,
+                  bgcolor: `${CORES_AURA[tipo]}12`,
+                  fontWeight: 900,
+                  borderRadius: 2,
+                  "&:hover": {
+                    bgcolor: `${CORES_AURA[tipo]}30`,
+                    boxShadow: `0 0 18px ${CORES_AURA[tipo]}66`,
+                    transform: "translateY(-3px)",
+                  },
+                }}
+              >
+                ✨ {tipo}
+              </Button>
+            ))}
+          </Box>
+        ) : (
+          <Typography
+            sx={{
+              color: "#f87171",
+              textAlign: "center",
+              p: 2,
+              fontSize: "0.85rem",
+            }}
+          >
+            Todas as categorias de Aura disponíveis já foram definidas pelo Mestre.
+          </Typography>
+        )}
+      </>
+    )}
+
+    {/* BOTÃO DE SORTEIO / CONFIRMAÇÃO */}
+    <Button
+      fullWidth
+      disabled={
+        auraSalvando ||
+        auraSorteioAtivo ||
+        tiposAuraDisponiveis.length === 0
+      }
+      onClick={() => {
+        if (auraSorteioFinalizado) {
+          confirmarTipoAura(
+            auraPreview,
+            isMestre ? "sorteio-mestre" : "sorteio"
+          );
+          return;
+        }
+
+        setAuraPreview("");
+        setAuraSorteioFinalizado(false);
+        setAuraSorteioAtivo(true);
+      }}
+      sx={{
+        mt: 2,
+        py: 1.5,
+        color: "#fff",
+        fontWeight: 900,
+        fontSize: "0.95rem",
+        background: auraSorteioFinalizado
+          ? "linear-gradient(90deg, #16a34a, #22c55e)"
+          : "linear-gradient(90deg, #7e22ce, #a855f7)",
+        boxShadow: auraSorteioFinalizado
+          ? "0 0 20px #22c55e66"
+          : "0 0 20px #a855f766",
+        "&:hover": {
+          filter: "brightness(1.2)",
+        },
+      }}
+    >
+      {auraSalvando
+        ? "SALVANDO..."
+        : auraSorteioAtivo
+        ? "🎲 SORTEANDO..."
+        : auraSorteioFinalizado
+        ? "🔒 CONFIRMAR ESTA AURA"
+        : "🎲 SORTEAR AURA"}
+    </Button>
+
+    {/* PERMITE REALIZAR OUTRO SORTEIO */}
+    {auraSorteioFinalizado && (
+      <Button
+        fullWidth
+        disabled={auraSalvando}
+        onClick={() => {
+          setAuraPreview("");
+          setAuraSorteioFinalizado(false);
+          setAuraSorteioAtivo(true);
+        }}
+        sx={{
+          mt: 1,
+          color: "#c084fc",
+          border: "1px solid #a855f766",
+          fontWeight: 800,
+          "&:hover": {
+            bgcolor: "#a855f722",
+          },
+        }}
+      >
+        🔄 SORTEAR NOVAMENTE
+      </Button>
+    )}
+  </Box>
+)}
+
 <Button
   variant="contained"
   fullWidth
@@ -7152,53 +8462,420 @@ const pontosPericiaRestantes = pontosPericiaMax - pontosPericiaGastos + bonusBac
     </Button>
   </DialogActions>
 </Dialog>
-          {/* Modal Galeria */}
-      <Dialog open={modalGaleriaOpen} onClose={() => setModalGaleriaOpen(false)} maxWidth="md" fullWidth>
-        <DialogTitle sx={{ bgcolor: '#1a1a2e', color: '#fff' }}>🖼️ Galeria de Imagens</DialogTitle>
-        <DialogContent sx={{ bgcolor: '#1a1a2e', color: '#fff', minHeight: 400 }}>
-          <Box sx={{ mb: 2 }}>
-            <Button variant="contained" component="label" startIcon={<span>📤</span>} sx={{ bgcolor: '#9c27b0' }}>
-              Upload de Imagem
-              <input type="file" accept="image/*" hidden multiple onChange={async (e) => {
-                const files = Array.from(e.target.files);
-                const IMGBB_API_KEY = "73fcf242ce0108665fa0c9e9de33bd50";
-                for (const file of files) {
-                  const fd = new FormData();
-                  fd.append("image", file);
-                  try {
-                    const res = await fetch(`https://api.imgbb.com/1/upload?key=${IMGBB_API_KEY}`, { method: "POST", body: fd });
-                    const data = await res.json();
-                    if (data?.success) {
-                      const novasImagens = [...(ficha.imagens || []), data.data.url];
-                      setFicha(p => ({ ...p, imagens: novasImagens }));
-                      const ref = doc(db, "fichas", fichaId);
-                      await setDoc(ref, { imagens: novasImagens }, { merge: true });
-                    }
-                  } catch (err) { console.error("Erro no upload:", err); }
-                }
-              }} />
+{/* 🖼️ GALERIA DE IMAGENS — DESKTOP INTERATIVO */}
+<Dialog
+  open={modalGaleriaOpen}
+  onClose={() => setModalGaleriaOpen(false)}
+  maxWidth="lg"
+  fullWidth
+  PaperProps={{
+    sx: {
+      bgcolor: "#080d18",
+      color: "#fff",
+      border: "1px solid #a855f7",
+      borderRadius: 3,
+      boxShadow: "0 0 45px #a855f744",
+      minHeight: "75vh",
+    },
+  }}
+>
+  <DialogTitle
+    sx={{
+      background: "linear-gradient(90deg, #17112b, #101827)",
+      borderBottom: "1px solid #a855f766",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 2,
+    }}
+  >
+    <Box>
+      <Typography
+        sx={{
+          fontWeight: 1000,
+          fontSize: "1.25rem",
+          color: "#c084fc",
+          letterSpacing: 1,
+        }}
+      >
+        🖼️ GALERIA DE IMAGENS
+      </Typography>
+
+      <Typography sx={{ fontSize: 11, color: "#94a3b8" }}>
+        Arraste, organize, personalize e compartilhe suas imagens.
+      </Typography>
+    </Box>
+
+    <Chip
+      label={`${(ficha.imagens || []).length} IMAGENS`}
+      sx={{
+        bgcolor: "#a855f722",
+        color: "#c084fc",
+        border: "1px solid #a855f766",
+        fontWeight: 900,
+      }}
+    />
+  </DialogTitle>
+
+  <DialogContent
+    sx={{
+      p: 2,
+      background:
+        "radial-gradient(circle at top, #1e1b3a 0%, #080d18 65%)",
+    }}
+  >
+    {/* BARRA DE FERRAMENTAS */}
+    <Box
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        flexWrap: "wrap",
+        gap: 2,
+        mb: 2,
+        p: 1.5,
+        borderRadius: 2,
+        bgcolor: "#111827",
+        border: "1px solid #334155",
+      }}
+    >
+      <Typography sx={{ color: "#94a3b8", fontSize: 12 }}>
+        🖱️ Arraste as imagens para reorganizar os espaços.
+      </Typography>
+
+      <Button
+        variant="contained"
+        component="label"
+        sx={{
+          background: "linear-gradient(90deg, #7e22ce, #a855f7)",
+          fontWeight: 900,
+          "&:hover": {
+            boxShadow: "0 0 20px #a855f788",
+          },
+        }}
+      >
+        📤 ADICIONAR IMAGENS
+
+        <input
+          type="file"
+          accept="image/*"
+          hidden
+          multiple
+          onChange={async (e) => {
+            const arquivos = Array.from(e.target.files || []);
+
+            let imagensAtuais = [...(ficha.imagens || [])];
+            let configAtual = [...(ficha.galeriaConfig || [])];
+
+            const IMGBB_API_KEY = "73fcf242ce0108665fa0c9e9de33bd50";
+
+            for (const arquivo of arquivos) {
+              const fd = new FormData();
+              fd.append("image", arquivo);
+
+              try {
+                const resposta = await fetch(
+                  `https://api.imgbb.com/1/upload?key=${IMGBB_API_KEY}`,
+                  {
+                    method: "POST",
+                    body: fd,
+                  }
+                );
+
+                const data = await resposta.json();
+
+                if (!data?.success) continue;
+
+                const url = data.data.url;
+
+                const ordem = imagensAtuais.length;
+
+                imagensAtuais.push(url);
+
+                configAtual.push({
+                  url,
+                  nome: arquivo.name.replace(/\.[^/.]+$/, ""),
+                  ordem,
+                });
+
+                setFicha((prev) => ({
+                  ...prev,
+                  imagens: imagensAtuais,
+                  galeriaConfig: configAtual,
+                }));
+
+                await setDoc(
+                  doc(db, "fichas", fichaId),
+                  {
+                    imagens: imagensAtuais,
+                    galeriaConfig: configAtual,
+                  },
+                  { merge: true }
+                );
+              } catch (erro) {
+                console.error("Erro no upload:", erro);
+                alert(`Erro ao enviar ${arquivo.name}.`);
+              }
+            }
+
+            e.target.value = "";
+          }}
+        />
+      </Button>
+    </Box>
+
+    {/* ÁREA DE ORGANIZAÇÃO DAS IMAGENS */}
+    <Box
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+
+        const urlOrigem = e.dataTransfer.getData("text/plain");
+        if (!urlOrigem) return;
+
+        const rect = e.currentTarget.getBoundingClientRect();
+
+        const larguraCelula = 150;
+        const alturaCelula = 185;
+
+        const colunas = Math.max(
+          1,
+          Math.floor(rect.width / larguraCelula)
+        );
+
+        const coluna = Math.floor(
+          (e.clientX - rect.left) / larguraCelula
+        );
+
+        const linha = Math.floor(
+          (e.clientY - rect.top) / alturaCelula
+        );
+
+        const indiceDestino = Math.min(
+          obterGaleriaOrdenada().length - 1,
+          Math.max(0, linha * colunas + coluna)
+        );
+
+        const destino =
+          obterGaleriaOrdenada()[indiceDestino];
+
+        if (destino) {
+          reordenarGaleria(urlOrigem, destino);
+        }
+      }}
+      sx={{
+        minHeight: 420,
+        p: 2,
+        borderRadius: 3,
+        border: "1px dashed #64748b88",
+        background:
+          "linear-gradient(135deg, #0f172a, #111827)",
+        display: "grid",
+        gridTemplateColumns:
+          "repeat(auto-fill, minmax(135px, 1fr))",
+        alignContent: "start",
+        gap: 2,
+      }}
+    >
+      {obterGaleriaOrdenada().map((url, index) => {
+        const config = (ficha.galeriaConfig || []).find(
+          (item) => item.url === url
+        );
+
+        const nome = config?.nome || `Imagem ${index + 1}`;
+
+        return (
+          <Box
+            key={url}
+            draggable
+            onDragStart={(e) => {
+              e.dataTransfer.setData("text/plain", url);
+              e.dataTransfer.effectAllowed = "move";
+            }}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+
+              const origem = e.dataTransfer.getData("text/plain");
+
+              reordenarGaleria(origem, url);
+            }}
+            sx={{
+              minWidth: 0,
+              p: 1,
+              borderRadius: 2,
+              background:
+                "linear-gradient(145deg, #1e293b, #0f172a)",
+              border: "1px solid #a855f766",
+              boxShadow: "0 0 12px #a855f722",
+              cursor: "grab",
+              transition: "all 0.2s ease",
+              "&:hover": {
+                transform: "translateY(-4px)",
+                borderColor: "#c084fc",
+                boxShadow: "0 0 22px #a855f766",
+              },
+            }}
+          >
+            {/* IMAGEM QUADRADA */}
+            <Box
+              sx={{
+                position: "relative",
+                width: "100%",
+                aspectRatio: "1 / 1",
+                borderRadius: 2,
+                overflow: "hidden",
+                border: "2px solid #a855f7",
+                boxShadow: "0 0 15px #a855f766",
+                bgcolor: "#020617",
+              }}
+            >
+              <img
+                src={url}
+                alt={nome}
+                draggable={false}
+                onClick={() => {
+                  setZoom(1);
+                  setLightboxSrc(url);
+                  setLightboxOpen(true);
+                }}
+                style={{
+                  width: "100%",
+                  height: "100%",
+                  objectFit: "cover",
+                  cursor: "zoom-in",
+                }}
+              />
+
+              {/* INDICADOR DE ARRASTAR */}
+              <Box
+                sx={{
+                  position: "absolute",
+                  top: 5,
+                  left: 5,
+                  bgcolor: "#020617dd",
+                  borderRadius: 1,
+                  px: 0.7,
+                  py: 0.2,
+                  color: "#c084fc",
+                  fontSize: 11,
+                }}
+              >
+                ⠿
+              </Box>
+
+              {/* EXCLUIR */}
+              <IconButton
+                size="small"
+                onClick={() => removerImagemGaleria(url)}
+                sx={{
+                  position: "absolute",
+                  top: 3,
+                  right: 3,
+                  bgcolor: "#7f1d1ddd",
+                  color: "#fff",
+                  "&:hover": {
+                    bgcolor: "#ef4444",
+                  },
+                }}
+              >
+                🗑️
+              </IconButton>
+            </Box>
+
+            {/* NOME PERSONALIZÁVEL */}
+            <TextField
+              key={`${url}-${nome}`}
+              fullWidth
+              size="small"
+              defaultValue={nome}
+              placeholder="Nome da imagem"
+              onBlur={(e) =>
+                salvarNomeGaleria(url, e.target.value)
+              }
+              onClick={(e) => e.stopPropagation()}
+              sx={{
+                mt: 1,
+                "& .MuiInputBase-root": {
+                  color: "#fff",
+                  fontSize: 11,
+                  bgcolor: "#020617",
+                },
+                "& .MuiOutlinedInput-notchedOutline": {
+                  borderColor: "#475569",
+                },
+                "&:hover .MuiOutlinedInput-notchedOutline": {
+                  borderColor: "#a855f7",
+                },
+              }}
+            />
+
+            {/* ENVIAR PARA O CHAT */}
+            <Button
+              fullWidth
+              size="small"
+              onClick={() => enviarImagemGaleria(url, nome)}
+              sx={{
+                mt: 1,
+                color: "#00e0ff",
+                fontWeight: 900,
+                fontSize: 10,
+                border: "1px solid #00e0ff77",
+                bgcolor: "#00e0ff11",
+                "&:hover": {
+                  bgcolor: "#00e0ff22",
+                  boxShadow: "0 0 12px #00e0ff66",
+                },
+              }}
+            >
+              💬 ENVIAR AO CHAT
             </Button>
           </Box>
-          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-            {(ficha.imagens || []).map((url, index) => (
-              <Box key={index} sx={{ position: 'relative', width: 100, height: 100 }}>
-                <img src={url} alt={`Imagem ${index}`} style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 4, cursor: 'pointer' }}
-                  onClick={() => { setZoom(1); setLightboxSrc(url); setLightboxOpen(true); }} />
-                <IconButton size="small" sx={{ position: 'absolute', top: -5, right: -5, bgcolor: '#ff0000', '&:hover': { bgcolor: '#cc0000' } }}
-                  onClick={async () => {
-                    const novasImagens = ficha.imagens.filter((_, i) => i !== index);
-                    setFicha(p => ({ ...p, imagens: novasImagens }));
-                    const ref = doc(db, "fichas", fichaId);
-                    await setDoc(ref, { imagens: novasImagens }, { merge: true });
-                  }}>🗑️</IconButton>
-              </Box>
-            ))}
-          </Box>
-        </DialogContent>
-        <DialogActions sx={{ bgcolor: '#1a1a2e' }}>
-          <Button onClick={() => setModalGaleriaOpen(false)} sx={{ color: '#fff' }}>Fechar</Button>
-        </DialogActions>
-      </Dialog>
+        );
+      })}
+
+      {(ficha.imagens || []).length === 0 && (
+        <Box
+          sx={{
+            gridColumn: "1 / -1",
+            textAlign: "center",
+            py: 10,
+            color: "#64748b",
+          }}
+        >
+          <Typography sx={{ fontSize: 45 }}>🖼️</Typography>
+
+          <Typography sx={{ fontWeight: 800 }}>
+            SUA GALERIA ESTÁ VAZIA
+          </Typography>
+
+          <Typography sx={{ fontSize: 12 }}>
+            Adicione imagens para começar a organizar sua coleção.
+          </Typography>
+        </Box>
+      )}
+    </Box>
+  </DialogContent>
+
+  <DialogActions
+    sx={{
+      bgcolor: "#111827",
+      borderTop: "1px solid #a855f744",
+      p: 2,
+    }}
+  >
+    <Button
+      onClick={() => setModalGaleriaOpen(false)}
+      sx={{
+        color: "#c084fc",
+        fontWeight: 900,
+      }}
+    >
+      FECHAR GALERIA
+    </Button>
+  </DialogActions>
+</Dialog>
       {/* 🟢 ADICIONE AQUI - Modal Inventário */}
       <Dialog 
         open={modalInventarioOpen} 
@@ -7215,258 +8892,488 @@ const pontosPericiaRestantes = pontosPericiaMax - pontosPericiaGastos + bonusBac
         }}
       >
         <DialogTitle sx={{ 
-  bgcolor: '#1a1a2e', 
-  color: '#fff', 
-  display: 'flex', 
-  justifyContent: 'space-between', 
-  alignItems: 'center',
-  borderBottom: '1px solid #1e293b'
+          bgcolor: '#1a1a2e', 
+          color: '#fff', 
+          display: 'flex', 
+          justifyContent: 'space-between', 
+          alignItems: 'center',
+          borderBottom: '1px solid #1e293b'
+        }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+            <span style={{ fontSize: '1.5rem' }}>🎒</span>
+            <Typography variant="h6" sx={{ fontWeight: 'bold' }}>
+              INVENTÁRIO
+            </Typography>
+            <Typography
+              sx={{
+                fontWeight: "bold",
+                color: ficha?.ignorarLimitePeso ? "#00ffff" : sobrecarregado ? "#ff4444" : "#ffaa00",
+                fontSize: 16,
+                ml: 2
+              }}
+            >
+              🏋️ {pesoAtual} / {pesoMaximo}
+            </Typography>
+          </Box>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <Button
+              variant="contained"
+              size="small"
+              onClick={async () => {
+                const col = collection(db, "fichas");
+                const snapshot = await getDocs(col);
+                const jogadores = [];
+                
+                const fichaAtual = await getDoc(doc(db, "fichas", fichaId));
+                if (fichaAtual.exists()) {
+                  jogadores.push({
+                    id: fichaId,
+                    nome: fichaAtual.data().nome || "Você mesmo",
+                    equipamentos: fichaAtual.data().equipamentos || [],
+                    vestes: fichaAtual.data().vestes || [],
+                    diversos: fichaAtual.data().diversos || []
+                  });
+                }
+                
+                snapshot.forEach((doc) => {
+                  if (doc.id !== fichaId) {
+                    jogadores.push({
+                      id: doc.id,
+                      nome: doc.data().nome || doc.id,
+                      equipamentos: doc.data().equipamentos || [],
+                      vestes: doc.data().vestes || [],
+                      diversos: doc.data().diversos || []
+                    });
+                  }
+                });
+                
+                setListaJogadores(jogadores);
+                setModalTransferirItemOpen(true);
+              }}
+              sx={{ mr: 1, bgcolor: '#1976d2', '&:hover': { bgcolor: '#115293' } }}
+            >
+              🔄 Transferir
+            </Button>
+            {temTalentoCraft && (
+              <Button
+                variant="contained"
+                size="small"
+                onClick={() => { setCraftCategoriaSelecionada(null); setModalCraftOpen(true); carregarImagensLoja(); }}
+                sx={{ mr: 1, bgcolor: '#9c27b0', '&:hover': { bgcolor: '#7b1fa2' } }}
+              >
+                ⚗️ Craft
+              </Button>
+            )}
+            <Button
+              variant="contained"
+              size="small"
+              onClick={() => {
+                if (inventariosSecundarios.length === 0) {
+                  alert("Nenhum inventário secundário! Compre um primeiro no botão '+ Comprar Inventário Secundário'.");
+                  return;
+                }
+                setModalTransferirParaSecundarioOpen(true);
+              }}
+              sx={{ mr: 1, bgcolor: '#9c27b0', '&:hover': { bgcolor: '#7b1fa2' } }}
+            >
+              📦→📦 Secundário
+            </Button>
+            <Button
+              variant="contained"
+              size="small"
+              onClick={() => setModalDroparItemOpen(true)}
+              sx={{ mr: 1, bgcolor: '#ff9800', '&:hover': { bgcolor: '#f57c00' } }}
+            >
+              🗑️ Dropar
+            </Button>
+            
+            {isMestre && (
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    checked={ficha.ignorarLimitePeso || false}
+                    onChange={async (e) => {
+                      const novoValor = e.target.checked;
+                      setFicha((prev) => ({ ...prev, ignorarLimitePeso: novoValor }));
+                      const ref = doc(db, "fichas", fichaId);
+                      await setDoc(ref, { ignorarLimitePeso: novoValor }, { merge: true });
+                    }}
+                    size="small"
+                    sx={{ color: '#fff' }}
+                  />
+                }
+                label="Ignorar limite"
+              />
+            )}
+            <IconButton onClick={() => setModalInventarioOpen(false)} sx={{ color: '#94a3b8' }}>
+              <CloseIcon />
+            </IconButton>
+          </Box>
+        </DialogTitle>
+<DialogContent sx={{
+  p: 3,
+  position: 'relative',
+  overflowY: 'auto',
+  overflowX: 'visible'
 }}>
-  <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-    <span style={{ fontSize: '1.5rem' }}>🎒</span>
-    <Typography variant="h6" sx={{ fontWeight: 'bold' }}>
-      INVENTÁRIO
-    </Typography>
-    <Typography
-      sx={{
-        fontWeight: "bold",
-        color: ficha?.ignorarLimitePeso
-          ? "#00ffff"
-          : sobrecarregado
-          ? "#ff4444"
-          : "#ffaa00",
-        fontSize: 16,
-        ml: 2
-      }}
-    >
-      🏋️ {pesoAtual} / {pesoMaximo}
-    </Typography>
-  </Box>
-  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-    {/* 🟢 Botão Transferir Item */}
-    <Button
-      variant="contained"
-      size="small"
-      onClick={async () => {
-        // Carregar lista de jogadores
-        const col = collection(db, "fichas");
-        const snapshot = await getDocs(col);
-        const jogadores = [];
-        
-        const fichaAtual = await getDoc(doc(db, "fichas", fichaId));
-        if (fichaAtual.exists()) {
-          jogadores.push({
-            id: fichaId,
-            nome: fichaAtual.data().nome || "Você mesmo",
-            equipamentos: fichaAtual.data().equipamentos || [],
-            vestes: fichaAtual.data().vestes || [],
-            diversos: fichaAtual.data().diversos || []
-          });
-        }
-        
-        snapshot.forEach((doc) => {
-          if (doc.id !== fichaId) {
-            jogadores.push({
-              id: doc.id,
-              nome: doc.data().nome || doc.id,
-              equipamentos: doc.data().equipamentos || [],
-              vestes: doc.data().vestes || [],
-              diversos: doc.data().diversos || []
-            });
-          }
-        });
-        
-        setListaJogadores(jogadores);
-        setModalTransferirItemOpen(true);
-      }}
-      sx={{ mr: 1, bgcolor: '#1976d2', '&:hover': { bgcolor: '#115293' } }}
-    >
-      🔄 Transferir
-    </Button>
-        {/* 🟢 Botão Craft (apenas se tiver talento) */}
-    {temTalentoCraft && (
+
+          {/* 🟢 ABAS NORMAIS (ITENS) */}
+          {(abaAtiva === 'equipamentos' || abaAtiva === 'vestes' || abaAtiva === 'diversos') && (
+            <>
+              <Box sx={{ display: 'flex', gap: 1, mb: 3, p: 1, bgcolor: 'rgba(0,0,0,0.3)', borderRadius: 3, border: '1px solid rgba(255,255,255,0.05)' }}>
+                {[
+                  { id: 'equipamentos', label: '⚔️ Equipamentos', desc: 'Armas, ferramentas' },
+                  { id: 'vestes', label: '👕 Vestimentas', desc: 'Roupas, armaduras' },
+                  { id: 'diversos', label: '📦 Diversos', desc: 'Itens gerais' }
+                ].map((aba) => {
+                  const ativo = abaAtiva === aba.id;
+                  return (
+                    <Button
+                      key={aba.id}
+                      onClick={() => setAbaAtiva(aba.id)}
+                      sx={{
+                        flex: 1, py: 1.5, borderRadius: 2,
+                        color: ativo ? '#000' : '#94a3b8',
+                        bgcolor: ativo ? 'linear-gradient(135deg, #00e0ff, #00bcd4)' : 'transparent',
+                        boxShadow: ativo ? '0 4px 15px rgba(0,224,255,0.3)' : 'none',
+                        transition: 'all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1)',
+                        border: ativo ? '1px solid #00e0ff' : '1px solid transparent',
+                        '&:hover': {
+                          bgcolor: ativo ? 'linear-gradient(135deg, #22d3ee, #00e0ff)' : 'rgba(255,255,255,0.05)',
+                          color: ativo ? '#000' : '#fff',
+                          transform: 'translateY(-2px)',
+                        }
+                      }}
+                    >
+                      <Box sx={{ textAlign: 'center' }}>
+                        <Typography sx={{ fontWeight: 800, fontSize: '0.95rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5 }}>
+                          {aba.label}
+                        </Typography>
+                        <Typography sx={{ fontSize: '0.65rem', opacity: ativo ? 0.8 : 0.5, fontWeight: 600 }}>
+                          {aba.desc}
+                        </Typography>
+                      </Box>
+                    </Button>
+                  );
+                })}
+              </Box>
+
+              <Box sx={{ mb: 2 }}>
+                <Typography variant="body2" sx={{ color: '#94a3b8', mb: 1 }}>
+                  {ficha[abaAtiva]?.length || 0} itens • Clique na imagem para ampliar
+                </Typography>   
+                {ficha[abaAtiva]?.map((item, index) => {
+                  const chave = `${abaAtiva}-${index}`;
+                  return (
+                    <ItemCard
+                      key={chave}
+                      item={item}
+                      categoria={abaAtiva}
+                      index={index}
+                      isMestre={isMestre}
+                      expandido={itemExpandido === chave}
+                      onToggle={() => setItemExpandido(prev => prev === chave ? null : chave)}
+                      onAtualizarItem={atualizarItem}
+                      onRemoverItem={removerItem}
+                      onMoverItem={moverItem}
+                      onMoverCategoria={moverItemCategoria}
+                      onAbrirImagem={(src) => { setLightboxSrc(src); setZoom(1); setLightboxOpen(true); }}
+                      onAbrirEditar={(cat, idx, it) => { setItemEditando({ categoria: cat, index: idx, item: it }); setModalEditarItemOpen(true); }}
+                      onConsumirItem={consumirItem}
+                      onAplicarInsumivel={(cat, idx, it) => {
+                        setInsumivelSelecionado({ item: it, index: idx, tipo: cat });
+                        setModalInsumivelOpen(true);
+                      }}
+                      onUploadImagemItem={async (cat, idx, file) => {
+                        const IMGBB_API_KEY = "73fcf242ce0108665fa0c9e9de33bd50";
+                        const fd = new FormData();
+                        fd.append("image", file);
+                        try {
+                          const res = await fetch(`https://api.imgbb.com/1/upload?key=${IMGBB_API_KEY}`, { method: "POST", body: fd });
+                          const data = await res.json();
+                          if (data?.success) {
+                            atualizarItem(cat, idx, "imagem", data.data.url);
+                            await setDoc(doc(db, "fichas", fichaId), { [cat]: ficha[cat].map((it, i) => i === idx ? { ...it, imagem: data.data.url } : it) }, { merge: true });
+                          }
+                        } catch (err) { alert("Erro no upload da imagem."); }
+                      }}
+                      TIPOS_DANO={TIPOS_DANO}
+                      TIPOS_CONSUMIVEL={TIPOS_CONSUMIVEL}
+                      TIPOS_INSUMIVEL={TIPOS_INSUMIVEL}
+                    />
+                  );
+                })}
+              </Box>
+
+              <Button
+                startIcon={<AddIcon />}
+                variant="outlined"
+                fullWidth
+                disabled={!ficha?.ignorarLimitePeso && pesoAtual >= pesoMaximo}
+                onClick={() => {
+                  if (!ficha?.ignorarLimitePeso && pesoAtual >= pesoMaximo) {
+                    alert("Peso máximo atingido");
+                    return;
+                  }
+                  adicionarItem(abaAtiva);
+                }}
+                sx={{ 
+                  color: '#00e0ff', borderColor: '#334155',
+                  '&:hover': { borderColor: '#00e0ff', bgcolor: 'rgba(0, 224, 255, 0.1)' }
+                }}
+              >
+                Adicionar {LABEL_MAP[abaAtiva] || abaAtiva}
+              </Button>
+            </>
+          )}
+
+{/* GARAGEM DE VEÍCULOS */}
+{abaAtiva === 'veiculos' && (
+  <Box sx={{ width: '100%' }}>
+
+    <Box sx={{
+      display: 'flex',
+      alignItems: 'center',
+      mb: 3,
+      gap: 2,
+      flexWrap: 'wrap'
+    }}>
+
+      <IconButton
+        onClick={() => setAbaAtiva('equipamentos')}
+        sx={{ color: '#00e0ff', bgcolor: '#00e0ff22' }}
+        title="Voltar ao inventário"
+      >
+        <ArrowBackIcon />
+      </IconButton>
+
+      <Typography sx={{
+        color: '#00e0ff',
+        fontWeight: 800,
+        fontSize: '1.2rem'
+      }}>
+        GARAGEM DE VEÍCULOS
+      </Typography>
+
       <Button
         variant="contained"
         size="small"
-                onClick={() => { setCraftCategoriaSelecionada(null); setModalCraftOpen(true); carregarImagensLoja(); }}
-        sx={{ mr: 1, bgcolor: '#9c27b0', '&:hover': { bgcolor: '#7b1fa2' } }}
+        onClick={async () => {
+const novo = {
+  _uid: `${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+  situacao: "proprio",
+
+  economia: {
+    custo: 0,
+    rendimento: 0,
+    periodicidade: "mensal",
+    descricaoCusto: "",
+    descricaoRendimento: "",
+    ativo: false
+  },
+
+  nome: "Novo Veículo",
+  descricao: "",
+  valor: 0,
+  durabilidade: 100,
+  combustivel: 100,
+  categoriaVeiculo: "Futurista",
+  imagemPrincipal: "",
+  partes: []
+};
+          const lista = [
+            ...(ficha?.veiculos || []),
+            novo
+          ];
+
+          await salvarListaEspecial("veiculos", lista);
+        }}
+        sx={{
+          bgcolor: '#00e0ff',
+          color: '#000',
+          ml: 'auto'
+        }}
       >
-        ⚗️ Craft
+        + Adicionar Veículo
       </Button>
-    )}
-       {/* 🟢 Botão Transferir para Inventário Secundário */}
-    <Button
-      variant="contained"
-      size="small"
-      onClick={() => {
-        if (inventariosSecundarios.length === 0) {
-          alert("Nenhum inventário secundário! Compre um primeiro no botão '+ Comprar Inventário Secundário'.");
-          return;
+
+    </Box>
+
+    <Typography sx={{
+      color: '#94a3b8',
+      fontSize: '0.8rem',
+      mb: 2
+    }}>
+      {(ficha?.veiculos || []).length} veículos cadastrados
+    </Typography>
+
+    {(ficha?.veiculos || []).map((veiculo, idx) => (
+      <ItemEspecialCard
+        key={veiculo.id || idx}
+        item={veiculo}
+        tipo="veiculo"
+        isMestre={isMestre}
+        onUploadImagem={enviarImagemEspecial}
+onAbrirImagem={(src) => {
+  setLightboxSrc(src);
+  setZoom(1);
+  setLightboxOpen(true);
+}}
+        onAtualizar={(campo, valor) =>
+          atualizarItemEspecial(
+            "veiculos",
+            idx,
+            campo,
+            valor
+          )
         }
-        // Precisamos carregar os itens atuais da categoria ativa
-        setModalTransferirParaSecundarioOpen(true);
-      }}
-      sx={{ mr: 1, bgcolor: '#9c27b0', '&:hover': { bgcolor: '#7b1fa2' } }}
-    >
-      📦→📦 Secundário
-    </Button>
-    {/* 🟢 Botão Dropar Item */}
-    <Button
-      variant="contained"
-      size="small"
-      onClick={() => setModalDroparItemOpen(true)}
-      sx={{ mr: 1, bgcolor: '#ff9800', '&:hover': { bgcolor: '#f57c00' } }}
-    >
-      🗑️ Dropar
-    </Button>
-    
-    {isMestre && (
-      <FormControlLabel
-        control={
-          <Checkbox
-            checked={ficha.ignorarLimitePeso || false}
-            onChange={async (e) => {
-              const novoValor = e.target.checked;
-              setFicha((prev) => ({
-                ...prev,
-                ignorarLimitePeso: novoValor,
-              }));
-              const ref = doc(db, "fichas", fichaId);
-              await setDoc(ref, { ignorarLimitePeso: novoValor }, { merge: true });
-            }}
-            size="small"
-            sx={{ color: '#fff' }}
-          />
-        }
-        label="Ignorar limite"
+
+        onRemover={async () => {
+          const lista = (ficha?.veiculos || []).filter(
+            (_, i) => i !== idx
+          );
+
+          await salvarListaEspecial("veiculos", lista);
+        }}
       />
+    ))}
+
+    {(!ficha?.veiculos || ficha.veiculos.length === 0) && (
+      <Typography sx={{
+        color: '#94a3b8',
+        textAlign: 'center',
+        mt: 4
+      }}>
+        Nenhum veículo na garagem.
+        Adicione seu primeiro veículo!
+      </Typography>
     )}
-    <IconButton onClick={() => setModalInventarioOpen(false)} sx={{ color: '#94a3b8' }}>
-      <CloseIcon />
-    </IconButton>
+
   </Box>
-</DialogTitle>
+)}
 
-        <DialogContent sx={{ p: 3 }}>
-          {/* Tabs Premium */}
-          <Box sx={{ 
-            display: 'flex', 
-            gap: 1, 
-            mb: 3, 
-            p: 1, 
-            bgcolor: 'rgba(0,0,0,0.3)', 
-            borderRadius: 3, 
-            border: '1px solid rgba(255,255,255,0.05)' 
-          }}>
-            {[
-              { id: 'equipamentos', label: '⚔️ Equipamentos', desc: 'Armas, ferramentas' },
-              { id: 'vestes', label: '👕 Vestimentas', desc: 'Roupas, armaduras' },
-              { id: 'diversos', label: '📦 Diversos', desc: 'Itens gerais' }
-            ].map((aba) => {
-              const ativo = abaAtiva === aba.id;
-              return (
-                <Button
-                  key={aba.id}
-                  onClick={() => setAbaAtiva(aba.id)}
-                  sx={{
-                    flex: 1,
-                    py: 1.5,
-                    borderRadius: 2,
-                    color: ativo ? '#000' : '#94a3b8',
-                    bgcolor: ativo ? 'linear-gradient(135deg, #00e0ff, #00bcd4)' : 'transparent',
-                    boxShadow: ativo ? '0 4px 15px rgba(0,224,255,0.3)' : 'none',
-                    transition: 'all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1)',
-                    border: ativo ? '1px solid #00e0ff' : '1px solid transparent',
-                    '&:hover': {
-                      bgcolor: ativo ? 'linear-gradient(135deg, #22d3ee, #00e0ff)' : 'rgba(255,255,255,0.05)',
-                      color: ativo ? '#000' : '#fff',
-                      transform: 'translateY(-2px)',
-                    }
-                  }}
-                >
-                  <Box sx={{ textAlign: 'center' }}>
-                    <Typography sx={{ fontWeight: 800, fontSize: '0.95rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5 }}>
-                      {aba.label}
-                    </Typography>
-                    <Typography sx={{ fontSize: '0.65rem', opacity: ativo ? 0.8 : 0.5, fontWeight: 600 }}>
-                      {aba.desc}
-                    </Typography>
-                  </Box>
-                </Button>
-              );
-            })}
-          </Box>
+{/* PORTFÓLIO DE IMÓVEIS */}
+{abaAtiva === 'imoveis' && (
+  <Box sx={{ width: '100%' }}>
 
-          {/* Lista de Itens */}
-          <Box sx={{ mb: 2 }}>
-  <Typography variant="body2" sx={{ color: '#94a3b8', mb: 1 }}>
-    {ficha[abaAtiva]?.length || 0} itens • Clique na imagem para ampliar
-  </Typography>   
-{ficha[abaAtiva]?.map((item, index) => {
-  const chave = `${abaAtiva}-${index}`;
-  return (
-    <ItemCard
-      key={chave}
-      item={item}
-      categoria={abaAtiva}
-      index={index}
-      isMestre={isMestre}
-      expandido={itemExpandido === chave}
-      onToggle={() => setItemExpandido(prev => prev === chave ? null : chave)}
-      onAtualizarItem={atualizarItem}
-      onRemoverItem={removerItem}
-      onMoverItem={moverItem}
-      onMoverCategoria={moverItemCategoria}
-      onAbrirImagem={(src) => { setLightboxSrc(src); setZoom(1); setLightboxOpen(true); }}
-      onAbrirEditar={(cat, idx, it) => { setItemEditando({ categoria: cat, index: idx, item: it }); setModalEditarItemOpen(true); }}
-      onConsumirItem={consumirItem}
-      onAplicarInsumivel={(cat, idx, it) => {
-        setInsumivelSelecionado({ item: it, index: idx, tipo: cat });
-        setModalInsumivelOpen(true);
-      }}
-      onUploadImagemItem={async (cat, idx, file) => {
-        const IMGBB_API_KEY = "73fcf242ce0108665fa0c9e9de33bd50";
-        const fd = new FormData();
-        fd.append("image", file);
-        try {
-          const res = await fetch(`https://api.imgbb.com/1/upload?key=${IMGBB_API_KEY}`, { method: "POST", body: fd });
-          const data = await res.json();
-          if (data?.success) {
-            atualizarItem(cat, idx, "imagem", data.data.url);
-            await setDoc(doc(db, "fichas", fichaId), { [cat]: ficha[cat].map((it, i) => i === idx ? { ...it, imagem: data.data.url } : it) }, { merge: true });
-          }
-        } catch (err) { alert("Erro no upload da imagem."); }
-      }}
-      TIPOS_DANO={TIPOS_DANO}
-      TIPOS_CONSUMIVEL={TIPOS_CONSUMIVEL}
-      TIPOS_INSUMIVEL={TIPOS_INSUMIVEL}
-    />
-  );
-})}
-          </Box>
+    <Box sx={{
+      display: 'flex',
+      alignItems: 'center',
+      mb: 3,
+      gap: 2,
+      flexWrap: 'wrap'
+    }}>
 
-         {/* Botão Adicionar Item - Apenas Mestre */}
+      <IconButton
+        onClick={() => setAbaAtiva('equipamentos')}
+        sx={{ color: '#a855f7', bgcolor: '#a855f722' }}
+        title="Voltar ao inventário"
+      >
+        <ArrowBackIcon />
+      </IconButton>
 
-  <Button
-    startIcon={<AddIcon />}
-    variant="outlined"
-    fullWidth
-    disabled={!ficha?.ignorarLimitePeso && pesoAtual >= pesoMaximo}
-    onClick={() => {
-              if (!ficha?.ignorarLimitePeso && pesoAtual >= pesoMaximo) {
-                alert("Peso máximo atingido");
-                return;
-              }
-              adicionarItem(abaAtiva);
-            }}
-            sx={{ 
-              color: '#00e0ff',
-              borderColor: '#334155',
-              '&:hover': { borderColor: '#00e0ff', bgcolor: 'rgba(0, 224, 255, 0.1)' }
-            }}
-          >
-            Adicionar {LABEL_MAP[abaAtiva] || abaAtiva}
-          </Button>
+      <Typography sx={{
+        color: '#a855f7',
+        fontWeight: 800,
+        fontSize: '1.2rem'
+      }}>
+        PORTFÓLIO DE IMÓVEIS
+      </Typography>
+
+      <Button
+        variant="contained"
+        size="small"
+        onClick={async () => {
+const novo = {
+  _uid: `${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+  situacao: "proprio",
+
+  economia: {
+    custo: 0,
+    rendimento: 0,
+    periodicidade: "mensal",
+    descricaoCusto: "",
+    descricaoRendimento: "",
+    ativo: false
+  },
+
+  nome: "Novo Imóvel",
+  descricao: "",
+  valor: 0,
+  durabilidade: 100,
+  imagemPrincipal: "",
+  partes: []
+};
+          const lista = [
+            ...(ficha?.imoveis || []),
+            novo
+          ];
+
+          await salvarListaEspecial("imoveis", lista);
+        }}
+        sx={{
+          bgcolor: '#a855f7',
+          color: '#fff',
+          ml: 'auto'
+        }}
+      >
+        + Adicionar Imóvel
+      </Button>
+
+    </Box>
+
+    <Typography sx={{
+      color: '#94a3b8',
+      fontSize: '0.8rem',
+      mb: 2
+    }}>
+      {(ficha?.imoveis || []).length} imóveis cadastrados
+    </Typography>
+
+    {(ficha?.imoveis || []).map((imovel, idx) => (
+      <ItemEspecialCard
+        key={imovel.id || idx}
+        item={imovel}
+        tipo="imovel"
+        isMestre={isMestre}
+        onUploadImagem={enviarImagemEspecial}
+onAbrirImagem={(src) => {
+  setLightboxSrc(src);
+  setZoom(1);
+  setLightboxOpen(true);
+}}
+        onAtualizar={(campo, valor) =>
+          atualizarItemEspecial(
+            "imoveis",
+            idx,
+            campo,
+            valor
+          )
+        }
+
+        onRemover={async () => {
+          const lista = (ficha?.imoveis || []).filter(
+            (_, i) => i !== idx
+          );
+
+          await salvarListaEspecial("imoveis", lista);
+        }}
+      />
+    ))}
+
+    {(!ficha?.imoveis || ficha.imoveis.length === 0) && (
+      <Typography sx={{
+        color: '#94a3b8',
+        textAlign: 'center',
+        mt: 4
+      }}>
+        Nenhum imóvel cadastrado.
+        Adicione sua primeira propriedade!
+      </Typography>
+    )}
+
+  </Box>
+)}
 
         </DialogContent>
 
@@ -7483,6 +9390,53 @@ const pontosPericiaRestantes = pontosPericiaMax - pontosPericiaGastos + bonusBac
           </Button>
         </DialogActions>
       </Dialog>
+
+      {/* BOTÕES LATERAIS FORA DO MODAL DE INVENTÁRIO */}
+      {modalInventarioOpen && (
+        <Box sx={{
+          position: 'fixed',
+          left: 16,
+          top: '50%',
+          transform: 'translateY(-50%)',
+          zIndex: 1500,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 2
+        }}>
+          <Tooltip title="Veículos — Garagem" placement="right" arrow>
+            <IconButton
+              onClick={() => setAbaAtiva('veiculos')}
+              sx={{
+                bgcolor: abaAtiva === 'veiculos' ? '#00e0ff' : '#1a1a2e',
+                color: abaAtiva === 'veiculos' ? '#000' : '#00e0ff',
+                border: '2px solid #00e0ff',
+                width: 50,
+                height: 50,
+                '&:hover': { bgcolor: '#00e0ff', color: '#000' }
+              }}
+            >
+              <DirectionsCarIcon />
+            </IconButton>
+          </Tooltip>
+
+          <Tooltip title="Imóveis — Propriedades" placement="right" arrow>
+            <IconButton
+              onClick={() => setAbaAtiva('imoveis')}
+              sx={{
+                bgcolor: abaAtiva === 'imoveis' ? '#a855f7' : '#1a1a2e',
+                color: '#fff',
+                border: '2px solid #a855f7',
+                width: 50,
+                height: 50,
+                '&:hover': { bgcolor: '#9333ea' }
+              }}
+            >
+              <HomeWorkIcon />
+            </IconButton>
+          </Tooltip>
+        </Box>
+      )}
+
       {/* 🟢🟢🟢 MODAL DE CRAFT 🟢🟢🟢 */}
       <Dialog
         open={modalCraftOpen}

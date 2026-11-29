@@ -55,6 +55,56 @@ function playSFX(path) {
 const PHASES = ["manhã", "tarde", "noite", "madrugada"];
 const SEASONS = ["Primavera", "Verão", "Outono", "Inverno"];
 
+// DURAÇÃO DAS ESTAÇÕES DO CALENDÁRIO DE REQVIEM
+const DIAS_POR_ESTACAO = [84, 100, 84, 100];
+
+// Soma das quatro estações: 368 dias.
+const DIAS_POR_ANO = DIAS_POR_ESTACAO.reduce(
+  (total, dias) => total + dias,
+  0
+);
+
+// Converte uma data do mundo em um número sequencial de dias.
+const obterIndiceDataMundo = (data) => {
+  const ano = Math.max(1, Number(data?.year ?? 879));
+
+  const indiceEstacao = Math.max(
+    0,
+    SEASONS.indexOf(data?.season || "Primavera")
+  );
+
+  const diasAntesDaEstacao = DIAS_POR_ESTACAO
+    .slice(0, indiceEstacao)
+    .reduce((total, dias) => total + dias, 0);
+
+  const limiteDias = DIAS_POR_ESTACAO[indiceEstacao] || 84;
+
+  const dia = Math.max(
+    1,
+    Math.min(limiteDias, Number(data?.day ?? 1))
+  );
+
+  return (
+    (ano - 1) * DIAS_POR_ANO +
+    diasAntesDaEstacao +
+    dia - 1
+  );
+};
+
+const limitarPercentual = (valor) =>
+  Math.max(0, Math.min(100, Number(valor) || 0));
+
+// Periodicidade dos custos e rendimentos.
+// Mensal = ciclo econômico de 30 dias.
+// Anual = duração completa do ano do calendário.
+const DIAS_POR_PERIODICIDADE = {
+  diaria: 1,
+  diario: 1,
+  semanal: 7,
+  mensal: 30,
+  anual: DIAS_POR_ANO
+};
+
 const TALENTOS_ICONS = {
     "Regeneração": { icon: "💚", color: "#4caf50", desc: "Regenera 5 PV por ação." },
     "Sobrecarga": { icon: "⚡", color: "#facc15", desc: "Regenera 2 PE por ação." },
@@ -667,44 +717,261 @@ function PortalSelect({ children }) {
     localStorage.setItem('reqviem_world_year', `${year} D.C.`);
   }, [hud?.world]);
 
-  // 🟢 FUNÇÃO PARA PASSAR O DIA E GASTAR/RECUPERAR FOME E SEDE
-  const handleMudarDia = async (novoDia) => {
-    if (!isMaster) return;
-    const diaAtual = hud.world?.day || 1;
-    const diferenca = novoDia - diaAtual; // Positivo se avançar, negativo se voltar
-    
-    if (diferenca !== 0) {
-      for (const email of pjEmailsXP) {
-        const ficha = fichasMap[email];
-        if (ficha) {
-          const fomeAtual = ficha.fome ?? 100;
-          const sedeAtual = ficha.sede ?? 100;
-          
-          // Se diferenca > 0 (avançou), subtrai. Se diferenca < 0 (voltou), soma.
-          const novaFome = Math.max(0, Math.min(100, fomeAtual - (20 * diferenca)));
-          const novaSede = Math.max(0, Math.min(100, sedeAtual - (35 * diferenca)));
+// 🟢 ALTERAR DATA DO MUNDO: FOME, SEDE, DESGASTE E ECONOMIA
+const handleMudarData = async (novaData) => {
+  if (!isMaster) return;
 
-          let atualizacoes = { fome: novaFome, sede: novaSede };
+  const dataAtual = {
+    season: hud.world?.season || "Primavera",
+    day: Number(hud.world?.day ?? 1),
+    year: Number(hud.world?.year ?? 879)
+  };
 
-          // 🟢 APLICA DEBUFF SE CHEGAR A 0%
-          if (novaFome === 0 || novaSede === 0) {
-            let pvAtual = ficha.pontosVida || 0;
-            let dano = 0;
-            if (novaFome === 0) dano += 10; // Perde 10 PV por fome 0
-            if (novaSede === 0) dano += 20; // Perde 20 PV por sede 0
-            atualizacoes.pontosVida = Math.max(0, pvAtual - dano);
+  const season = SEASONS.includes(novaData?.season)
+    ? novaData.season
+    : dataAtual.season;
+
+  const indiceEstacao = Math.max(0, SEASONS.indexOf(season));
+
+  const limiteDias = DIAS_POR_ESTACAO[indiceEstacao];
+
+  const day = Math.max(
+    1,
+    Math.min(
+      limiteDias,
+      Number(novaData?.day ?? dataAtual.day) || 1
+    )
+  );
+
+  const year = Math.max(
+    1,
+    Number(novaData?.year ?? dataAtual.year) || dataAtual.year
+  );
+
+  const dataNova = {
+    season,
+    day,
+    year
+  };
+
+  const indiceAtual = obterIndiceDataMundo(dataAtual);
+  const indiceNovo = obterIndiceDataMundo(dataNova);
+
+  const diferenca = indiceNovo - indiceAtual;
+
+  if (diferenca !== 0) {
+    for (const email of pjEmailsXP) {
+      const ficha = fichasMap[email];
+
+      if (!ficha) continue;
+
+      const fomeAtual = Number(ficha.fome ?? 100);
+      const sedeAtual = Number(ficha.sede ?? 100);
+
+      const novaFome = Math.max(
+        0,
+        Math.min(100, fomeAtual - (20 * diferenca))
+      );
+
+      const novaSede = Math.max(
+        0,
+        Math.min(100, sedeAtual - (35 * diferenca))
+      );
+
+      const atualizacoes = {
+        fome: novaFome,
+        sede: novaSede
+      };
+
+      // ==========================================
+      // DESGASTE DIÁRIO REVERSÍVEL
+      // ==========================================
+
+      const processarDesgaste = (lista, tipo) => {
+        if (!Array.isArray(lista)) return [];
+
+        return lista.map((item) => {
+          const baseAnterior = item.__desgasteBase;
+
+          const baseValida =
+            baseAnterior &&
+            Number.isFinite(Number(baseAnterior.indice));
+
+          // Guarda os valores existentes na primeira atualização.
+          const base = baseValida
+            ? baseAnterior
+            : {
+                indice: indiceAtual,
+                durabilidade: Number(item.durabilidade ?? 100),
+                ...(tipo === "veiculos"
+                  ? {
+                      combustivel: Number(item.combustivel ?? 100)
+                    }
+                  : {})
+              };
+
+          const diasDesdeBase = indiceNovo - Number(base.indice);
+
+          const atualizado = {
+            ...item,
+
+            __desgasteBase: base,
+
+            durabilidade: limitarPercentual(
+              Number(base.durabilidade ?? 100) - diasDesdeBase
+            )
+          };
+
+          if (tipo === "veiculos") {
+            atualizado.combustivel = limitarPercentual(
+              Number(base.combustivel ?? 100) - diasDesdeBase
+            );
           }
 
-          await setDoc(doc(db, "fichas", email), atualizacoes, { merge: true });
+          return atualizado;
+        });
+      };
 
-          // Dispara evento em tempo real para a interface atualizar imediatamente
-          window.dispatchEvent(new CustomEvent('atualizarFomeSede', { detail: { email, ...atualizacoes }}));
-        }
+      // ==========================================
+      // CUSTOS E RENDIMENTOS
+      // ==========================================
+
+      let variacaoSaldo = 0;
+
+      const processarEconomia = (lista) => {
+        if (!Array.isArray(lista)) return [];
+
+        return lista.map((item) => {
+          const economia = item.economia || {};
+
+          if (!economia.ativo) return item;
+
+          const diasPeriodo =
+            DIAS_POR_PERIODICIDADE[economia.periodicidade] || 30;
+
+          const possuiIndice =
+            item.__economiaIndice !== undefined &&
+            item.__economiaIndice !== null &&
+            Number.isFinite(Number(item.__economiaIndice));
+
+          const indiceBase = possuiIndice
+            ? Number(item.__economiaIndice)
+            : indiceAtual;
+
+          let periodos = 0;
+
+          if (indiceNovo >= indiceBase) {
+            periodos =
+              Math.floor(indiceNovo / diasPeriodo) -
+              Math.floor(indiceBase / diasPeriodo);
+          } else if (possuiIndice) {
+            // Ao voltar a data, desfaz os períodos anteriormente cobrados.
+            periodos =
+              Math.floor(indiceNovo / diasPeriodo) -
+              Math.floor(indiceBase / diasPeriodo);
+          }
+
+          const custo = Number(economia.custo) || 0;
+          const rendimento = Number(economia.rendimento) || 0;
+
+          variacaoSaldo += (rendimento - custo) * periodos;
+
+          return {
+            ...item,
+            __economiaIndice: indiceNovo
+          };
+        });
+      };
+
+      // VEÍCULOS
+      if (Array.isArray(ficha.veiculos)) {
+        const veiculosComDesgaste = processarDesgaste(
+          ficha.veiculos,
+          "veiculos"
+        );
+
+        atualizacoes.veiculos = processarEconomia(
+          veiculosComDesgaste
+        );
       }
+
+      // IMÓVEIS
+      if (Array.isArray(ficha.imoveis)) {
+        const imoveisComDesgaste = processarDesgaste(
+          ficha.imoveis,
+          "imoveis"
+        );
+
+        atualizacoes.imoveis = processarEconomia(
+          imoveisComDesgaste
+        );
+      }
+
+      // ATUALIZA A CARTEIRA BOLSO
+      if (variacaoSaldo !== 0) {
+        const carteiras = [...(ficha.carteiras || [])];
+
+        const indiceBolso = carteiras.findIndex(
+          (carteira) => carteira.nome === "Bolso"
+        );
+
+        if (indiceBolso >= 0) {
+          carteiras[indiceBolso] = {
+            ...carteiras[indiceBolso],
+            valor:
+              Number(carteiras[indiceBolso].valor ?? 0) +
+              variacaoSaldo
+          };
+        } else {
+          carteiras.push({
+            nome: "Bolso",
+            valor: variacaoSaldo
+          });
+        }
+
+        atualizacoes.carteiras = carteiras;
+      }
+
+      // ==========================================
+      // DANO POR FOME E SEDE
+      // Mantém as regras que já existiam.
+      // ==========================================
+
+      if (novaFome === 0 || novaSede === 0) {
+        const pvAtual = ficha.pontosVida || 0;
+
+        let dano = 0;
+
+        if (novaFome === 0) dano += 10;
+        if (novaSede === 0) dano += 20;
+
+        atualizacoes.pontosVida = Math.max(
+          0,
+          pvAtual - dano
+        );
+      }
+
+      // SALVA A FICHA
+      await setDoc(
+        doc(db, "fichas", email),
+        atualizacoes,
+        { merge: true }
+      );
+
+      window.dispatchEvent(
+        new CustomEvent("atualizarFomeSede", {
+          detail: {
+            email,
+            ...atualizacoes
+          }
+        })
+      );
     }
-    // Atualiza o dia no Firebase
-    setWorldSeasonDayYear({ season: hud.world?.season, day: novoDia, year: hud.world?.year });
-  };
+  }
+
+  // ATUALIZA A DATA DO MUNDO
+  setWorldSeasonDayYear(dataNova);
+};
 
   const handleTimerPlay = async () => {
     if (!isMaster) return;
@@ -778,34 +1045,6 @@ function PortalSelect({ children }) {
       pvPercent: pvMax > 0 ? (pvAtual / pvMax) * 100 : 0,
       pePercent: peMax > 0 ? (peAtual / peMax) * 100 : 0,
     };
-  }, [fichasMap]);
-
-  // 🟢 MONITORAR FOME/SEDE PARA NOTIFICAÇÕES DISCRETAS
-  useEffect(() => {
-    if (!fichasMap) return;
-    const novasNotificacoes = [];
-    
-    Object.entries(fichasMap).forEach(([email, ficha]) => {
-      const nome = ficha.nome || email;
-      const fome = ficha.fome ?? 100;
-      const sede = ficha.sede ?? 100;
-      const alerts = [];
-      
-      if (fome === 0) alerts.push("FOME ZERO (-10 PV/dia)");
-      else if (fome <= 10) alerts.push(`Fome Baixa (${fome}%)`);
-
-      if (sede === 0) alerts.push("SEDE ZERO (-20 PV/dia)");
-      else if (sede <= 10) alerts.push(`Sede Baixa (${sede}%)`);
-
-      if (alerts.length > 0) {
-        novasNotificacoes.push({
-          text: `${nome}: ${alerts.join(" | ")}`,
-          color: (fome === 0 || sede === 0) ? '#ef4444' : '#ff9800'
-        });
-      }
-    });
-    
-    setNotificacoesFomeSede(novasNotificacoes);
   }, [fichasMap]);
 
   if (!currentUserEmail) return null;
@@ -891,33 +1130,6 @@ if (!fichasMap) return null;
 
   return (
     <>
-      {/* 🟢 NOTIFICAÇÕES DISCRETAS DE FOME/SEDE (CANTO INFERIOR ESQUERDO) */}
-      {notificacoesFomeSede.length > 0 && (
-        <Box sx={{ position: 'fixed', bottom: 20, left: 20, zIndex: 9999999, display: 'flex', flexDirection: 'column', gap: 0.5, pointerEvents: 'none' }}>
-          {notificacoesFomeSede.map((notif, i) => (
-            <Paper 
-              key={i} 
-              elevation={4}
-              sx={{ 
-                p: 0.5, 
-                px: 1.5, 
-                bgcolor: 'rgba(15, 23, 42, 0.85)', 
-                backdropFilter: 'blur(4px)',
-                borderLeft: `3px solid ${notif.color}`, 
-                color: '#cbd5e1', 
-                fontSize: '0.7rem',
-                borderRadius: 1,
-                display: 'flex', 
-                alignItems: 'center', 
-                gap: 1 
-              }}
-            >
-              <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: notif.color, animation: 'pulse 1.5s infinite' }} />
-              {notif.text}
-            </Paper>
-          ))}
-        </Box>
-      )}
             <Box
         ref={refBox}
         className={`floating-hud ${faseClass}`}
@@ -1169,9 +1381,79 @@ if (!fichasMap) return null;
                           </Select>
                         </FormControl>
                         <Box sx={{ display: "flex", gap: 1 }}>
-                          <TextField size="small" label="Dia" type="number" value={hud.world?.day ?? ""} onChange={(e) => handleMudarDia(Number(e.target.value || 1))} sx={{ width: 70, input: { color: '#fff', fontWeight: 'bold' }, "& .MuiOutlinedInput-root": { bgcolor: 'rgba(0,0,0,0.3)', "& fieldset": { borderColor: "rgba(168,85,247,0.4)" }, "&:hover fieldset": { borderColor: "#a855f7" } } }} InputLabelProps={{ sx: { color: '#e9d5ff' } }} />
-                          <TextField size="small" label="Estação" type="number" value={SEASONS.indexOf(hud.world?.season) >= 0 ? SEASONS.indexOf(hud.world?.season) + 1 : 1} onChange={(e) => { let v = Number(e.target.value || 1); if (v < 1) v = 1; if (v > 4) v = 4; setWorldSeasonDayYear({ season: SEASONS[v - 1], day: hud.world?.day, year: hud.world?.year }); }} inputProps={{ min: 1, max: 4 }} sx={{ width: 70, input: { color: '#fff', fontWeight: 'bold' }, "& .MuiOutlinedInput-root": { bgcolor: 'rgba(0,0,0,0.3)', "& fieldset": { borderColor: "rgba(168,85,247,0.4)" }, "&:hover fieldset": { borderColor: "#a855f7" } } }} InputLabelProps={{ sx: { color: '#e9d5ff' } }} />
-                          <TextField size="small" label="Ano" type="number" value={hud.world?.year ?? ""} onChange={(e) => setWorldSeasonDayYear({ season: hud.world?.season, day: hud.world?.day, year: Number(e.target.value || 1) })} sx={{ width: 90, input: { color: '#fff', fontWeight: 'bold' }, "& .MuiOutlinedInput-root": { bgcolor: 'rgba(0,0,0,0.3)', "& fieldset": { borderColor: "rgba(168,85,247,0.4)" }, "&:hover fieldset": { borderColor: "#a855f7" } } }} InputLabelProps={{ sx: { color: '#e9d5ff' } }} />
+<TextField
+  size="small"
+  label="Dia"
+  type="number"
+  value={hud.world?.day ?? ""}
+  onChange={(e) =>
+    handleMudarData({
+      season: hud.world?.season,
+      day: Number(e.target.value || 1),
+      year: hud.world?.year
+    })
+  }
+  inputProps={{
+    min: 1,
+    max: DIAS_POR_ESTACAO[
+      Math.max(0, SEASONS.indexOf(hud.world?.season || "Primavera"))
+    ]
+  }}
+  sx={{
+    width: 70,
+    input: { color: "#fff", fontWeight: "bold" }
+  }}
+  InputLabelProps={{ sx: { color: "#e9d5ff" } }}
+/>
+
+<TextField
+  size="small"
+  label="Estação"
+  type="number"
+  value={
+    SEASONS.indexOf(hud.world?.season) >= 0
+      ? SEASONS.indexOf(hud.world?.season) + 1
+      : 1
+  }
+  onChange={(e) => {
+    let v = Number(e.target.value || 1);
+
+    if (v < 1) v = 1;
+    if (v > 4) v = 4;
+
+    handleMudarData({
+      season: SEASONS[v - 1],
+      day: hud.world?.day,
+      year: hud.world?.year
+    });
+  }}
+  inputProps={{ min: 1, max: 4 }}
+  sx={{
+    width: 70,
+    input: { color: "#fff", fontWeight: "bold" }
+  }}
+  InputLabelProps={{ sx: { color: "#e9d5ff" } }}
+/>
+
+<TextField
+  size="small"
+  label="Ano"
+  type="number"
+  value={hud.world?.year ?? ""}
+  onChange={(e) =>
+    handleMudarData({
+      season: hud.world?.season,
+      day: hud.world?.day,
+      year: Number(e.target.value || 879)
+    })
+  }
+  inputProps={{ min: 1 }}
+  sx={{
+    width: 90,
+    input: { color: "#fff", fontWeight: "bold" }
+  }}
+  InputLabelProps={{ sx: { color: "#e9d5ff" } }}
+/>
                         </Box>
                       </Box>
                     )}

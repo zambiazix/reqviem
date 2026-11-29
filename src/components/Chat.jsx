@@ -363,13 +363,58 @@ const MessageItem = memo(({
 
           {m.type === "acao" && (
             <Box>
-              <Typography sx={{ 
-                color: m.text?.includes('Furtividade') || m.text?.includes('furtividade') ? '#3b82f6' : '#00bcd4', 
-                whiteSpace: 'pre-line', 
-                fontWeight: 'bold' 
+              <Typography sx={{
+                color: m.text?.includes('Furtividade') || m.text?.includes('furtividade') ? '#3b82f6' : '#00bcd4',
+                whiteSpace: 'pre-line',
+                fontWeight: 'bold'
               }}>
                 {!isMaster && m.secretText ? m.secretText : m.text}
               </Typography>
+
+              {m.itensImagens?.length > 0 && (
+                <Box sx={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: 1,
+                  mt: 1.5
+                }}>
+                  {m.itensImagens.map((item, index) => (
+                    <Box
+                      key={`${item.nome}-${index}`}
+                      onClick={() => {
+                        setLightboxImage(item.imagem);
+                        setZoom(1);
+                      }}
+                      sx={{
+                        width: 58,
+                        height: 58,
+                        borderRadius: "50%",
+                        overflow: "hidden",
+                        border: "2px solid #00e0ff",
+                        boxShadow: "0 0 12px #00e0ff66",
+                        cursor: "zoom-in",
+                        transition: "all 0.2s",
+                        "&:hover": {
+                          transform: "scale(1.12)",
+                          boxShadow: "0 0 18px #00e0ff"
+                        }
+                      }}
+                      title={item.nome}
+                    >
+                      <Box
+                        component="img"
+                        src={item.imagem}
+                        alt={item.nome}
+                        sx={{
+                          width: "100%",
+                          height: "100%",
+                          objectFit: "cover"
+                        }}
+                      />
+                    </Box>
+                  ))}
+                </Box>
+              )}
 
               {isMaster && m.secretText && (
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.5 }}>
@@ -587,6 +632,7 @@ export default function Chat({ userNick, userEmail }) {
   const [sorteAzarMap, setSorteAzarMap] = useState({});
   // 🟢 ESTADOS PARA O MODAL DE AÇÃO
 const [acaoOpen, setAcaoOpen] = useState(false);
+const [ultimaConfiguracaoAcao, setUltimaConfiguracaoAcao] = useState(null);
 const [acaoAtributo, setAcaoAtributo] = useState("");
 const [acaoPericia, setAcaoPericia] = useState("");
 const [acaoPericia2, setAcaoPericia2] = useState("");
@@ -961,7 +1007,45 @@ const getCorAtributo = (nome) => {
     const nickEnviando = isMaster && jogadorSelecionadoEmail && jogadorSelecionadoEmail !== "mestre@reqviemrpg.com" 
       ? (fichasMap[jogadorSelecionadoEmail]?.nome || userNick) 
       : userNick;
-  
+  // 🖼️ RECEBER IMAGENS ENVIADAS DIRETAMENTE PELA GALERIA DA FICHA
+useEffect(() => {
+  const receberImagemGaleria = async (evento) => {
+    const { url } = evento.detail || {};
+
+    if (!url) return;
+
+    // Respeita o bloqueio de chat da sessão.
+    if (chatTravado && !isMaster) {
+      alert("🔒 O chat está travado pelo Mestre.");
+      return;
+    }
+
+    try {
+      await addDoc(chatCol, {
+        userNick: nickEnviando,
+        userEmail: emailEnviando,
+        type: "image",
+        text: url,
+        timestamp: serverTimestamp(),
+      });
+    } catch (erro) {
+      console.error("Erro ao enviar imagem da galeria:", erro);
+      alert("Não foi possível enviar a imagem ao chat.");
+    }
+  };
+
+  window.addEventListener(
+    "reqviem:enviar-imagem-chat",
+    receberImagemGaleria
+  );
+
+  return () => {
+    window.removeEventListener(
+      "reqviem:enviar-imagem-chat",
+      receberImagemGaleria
+    );
+  };
+}, [nickEnviando, emailEnviando, chatTravado, isMaster]);
   // 🟢 EXPOR FICHAS MAP PARA O SOCIALBAR
   useEffect(() => {
     if (Object.keys(fichasMap).length > 0) {
@@ -1564,7 +1648,7 @@ async function rolarDadoMorte() {
         setDeathSegundaChanceAtiva(false);
     }
   }
-  
+
   await addDoc(chatCol, {
     userNick: nomePersonagem,
     userEmail: jogadorSelecionadoEmail,
@@ -1888,6 +1972,7 @@ const confirmarPosChoque = async () => {
     dadosRolados: [...posChoquePendente.rolls, ...posChoqueRolls],
     secretRolls: isDadoSecreto ? [...posChoquePendente.rolls, ...posChoqueRolls] : null,
     secretText: isDadoSecreto ? mensagemFinal.replace(/\[[\d,\s]+\]/g, '[***]').replace(/\*\*\d+\*\*/g, '***') : null,
+    itensImagens: posChoquePendente.itensImagens || [],
     timestamp: serverTimestamp(),
   });
   await adicionarXpAcao(jogadorSelecionadoEmail, 2);
@@ -1897,45 +1982,149 @@ const confirmarPosChoque = async () => {
   setPosChoqueTotal(0);
   setAcaoOpen(false);
 };
-
-// 🟢 DESGASTAR DURABILIDADE DO ITEM (por _uid, com fallback por nome)
-async function desgastarItem(email, itemUidOrNome, quantidade = 1) {
+// 🟢 DESGASTAR DURABILIDADE DO ITEM
+async function desgastarItem(
+  email,
+  itemUidOrNome,
+  quantidade = 1,
+  localizador = {}
+) {
   const fichaRef = doc(db, "fichas", email);
   const snap = await getDoc(fichaRef);
+
   if (!snap.exists()) return;
-  
+
   const ficha = snap.data();
-  const categorias = ['equipamentos', 'vestes', 'diversos'];
-  
-  for (const cat of categorias) {
-    const itens = ficha[cat] || [];
-    
-    // 🟢 Prioriza _uid (item exato). Fallback por nome para itens antigos.
-    let index = itens.findIndex(item => item._uid && item._uid === itemUidOrNome);
+
+  // 🟢 INVENTÁRIO SECUNDÁRIO: usa os índices guardados na seleção.
+  if (
+    localizador._indiceInventarioSecundario !== undefined &&
+    localizador._indiceInventarioSecundario !== null
+  ) {
+    const inventarios = [...(ficha.inventariosSecundarios || [])];
+
+    const indiceInv = localizador._indiceInventarioSecundario;
+    const indiceItem = localizador._indiceItemSecundario;
+
+    if (!inventarios[indiceInv]) return;
+
+    const itens = [...(inventarios[indiceInv].itens || [])];
+
+    let index = itens.findIndex(item =>
+      item._uid && item._uid === itemUidOrNome
+    );
+
+    if (index === -1 && indiceItem !== undefined && itens[indiceItem]) {
+      index = indiceItem;
+    }
+
     if (index === -1) {
       index = itens.findIndex(item => item.nome === itemUidOrNome);
     }
-    
+
+    if (index === -1) return;
+
+    itens[index] = {
+      ...itens[index],
+      durabilidade: Math.max(
+        0,
+        Number(itens[index].durabilidade ?? 100) - quantidade
+      )
+    };
+
+    inventarios[indiceInv] = {
+      ...inventarios[indiceInv],
+      itens
+    };
+
+    await setDoc(
+      fichaRef,
+      { inventariosSecundarios: inventarios },
+      { merge: true }
+    );
+
+    return;
+  }
+
+  // 🟢 INVENTÁRIO PRINCIPAL
+  const categorias = ["equipamentos", "vestes", "diversos"];
+
+  for (const cat of categorias) {
+    const itens = [...(ficha[cat] || [])];
+
+    let index = itens.findIndex(item =>
+      item._uid && item._uid === itemUidOrNome
+    );
+
+    if (index === -1) {
+      index = itens.findIndex(item => item.nome === itemUidOrNome);
+    }
+
     if (index !== -1) {
-      const novosItens = itens.map((item, i) => {
-        if (i === index) {
-          return {
-            ...item,
-            durabilidade: Math.max(0, (item.durabilidade || 100) - quantidade)
-          };
-        }
-        return item;
-      });
-      
-      await setDoc(fichaRef, { [cat]: novosItens }, { merge: true });
+      itens[index] = {
+        ...itens[index],
+        durabilidade: Math.max(
+          0,
+          Number(itens[index].durabilidade ?? 100) - quantidade
+        )
+      };
+
+      await setDoc(
+        fichaRef,
+        { [cat]: itens },
+        { merge: true }
+      );
+
       return;
     }
   }
 }
+async function consumirCombustivelVeiculo(email, uidOuNome) {
+  const fichaRef = doc(db, "fichas", email);
+  const snap = await getDoc(fichaRef);
 
+  if (!snap.exists()) {
+    throw new Error("Ficha do personagem não encontrada.");
+  }
+
+  const ficha = snap.data();
+  const veiculos = [...(ficha.veiculos || [])];
+
+  let index = veiculos.findIndex(
+    (v) => v._uid === uidOuNome || v.id === uidOuNome
+  );
+
+  if (index === -1) {
+    index = veiculos.findIndex((v) => v.nome === uidOuNome);
+  }
+
+  if (index === -1) {
+    throw new Error("Veículo selecionado não foi encontrado na ficha.");
+  }
+
+  const combustivelAtual = Number(veiculos[index].combustivel ?? 100);
+
+  if (combustivelAtual < 2) {
+    throw new Error(
+      `Combustível insuficiente em "${veiculos[index].nome}". É necessário ter pelo menos 2%.`
+    );
+  }
+
+  veiculos[index] = {
+    ...veiculos[index],
+    combustivel: Math.max(0, combustivelAtual - 2)
+  };
+
+  await setDoc(
+    fichaRef,
+    { veiculos },
+    { merge: true }
+  );
+
+  return veiculos[index];
+}
 // 🟢 INICIAR AÇÃO EM CONJUNTO (Líder cria o lobby)
 async function rolarAcaoConjunta() {
-  if (rolagemEmAndamento) return;
   setRolagemEmAndamento(true);
 
   try {
@@ -1963,15 +2152,126 @@ async function rolarAcaoConjunta() {
       descricao.push(`2ª Perícia: ${formatarNome(acaoPericia2)} (${valor2})`);
     }
 
-    const itensParaProcessar = acaoItens.filter(it => it?.nome);
-    for (const it of itensParaProcessar) {
-      const isConsumivel = it.consumivel && it.consumivel !== "Nenhum";
-      if (!isConsumivel) {
-        totalD10 += Number(it.dado) || 0;
-        descricao.push(`Item: ${it.nome} (${it.dado})`);
-        await desgastarItem(jogadorSelecionadoEmail, it._itemUid || it.nome, 1);
-      }
+const itensParaProcessar = acaoItens.filter(it => it?.nome);
+
+const veiculosAtualizados = [
+  ...(fichaJogador?.veiculos || [])
+];
+
+const imoveisAtualizados = [
+  ...(fichaJogador?.imoveis || [])
+];
+
+const veiculosJaConsumidos = new Set();
+
+let houveUsoEspecial = false;
+
+for (const it of itensParaProcessar) {
+  const isConsumivel =
+    it.consumivel && it.consumivel !== "Nenhum";
+
+  // VEÍCULO
+  if (it._tipoEspecial === "veiculo") {
+    const indice = it._indiceEspecial;
+    const veiculo = veiculosAtualizados[indice];
+
+    if (!veiculo) {
+      throw new Error(
+        `O veículo "${it.nome}" não foi encontrado na ficha.`
+      );
     }
+
+    // Um mesmo veículo só gasta combustível uma vez por ação.
+    if (!veiculosJaConsumidos.has(indice)) {
+      const combustivelAtual = Number(
+        veiculo.combustivel ?? 100
+      );
+
+      if (combustivelAtual < 2) {
+        throw new Error(
+          `Combustível insuficiente em "${veiculo.nome}". É necessário ter pelo menos 2%.`
+        );
+      }
+
+      const novaBase = veiculo.__desgasteBase;
+
+      const durabilidadeAtual = Number(veiculo.durabilidade ?? 100);
+
+if (durabilidadeAtual <= 1) {
+  throw new Error(
+    `O veículo "${veiculo.nome}" está sem durabilidade suficiente para ser utilizado.`
+  );
+}
+
+veiculosAtualizados[indice] = {
+  ...veiculo,
+
+  // Consumo por ação
+  combustivel: Math.max(0, combustivelAtual - 2),
+
+  // Desgaste por ação
+  durabilidade: Math.max(0, durabilidadeAtual - 1),
+
+  // Atualiza a referência-base para o calendário
+  ...(novaBase
+    ? {
+        __desgasteBase: {
+          ...novaBase,
+
+          combustivel: Math.max(
+            0,
+            Number(novaBase.combustivel ?? combustivelAtual) - 2
+          ),
+
+          durabilidade: Math.max(
+            0,
+            Number(novaBase.durabilidade ?? durabilidadeAtual) - 1
+          )
+        }
+      }
+    : {})
+};
+
+      veiculosJaConsumidos.add(indice);
+      houveUsoEspecial = true;
+
+descricao.push(
+  `🚗 Veículo utilizado: ${it.nome} (-2% combustível, -1% durabilidade)`
+);
+    }
+  }
+
+  // IMÓVEL
+  if (it._tipoEspecial === "imovel") {
+    const imovel = imoveisAtualizados[it._indiceEspecial];
+
+    if (!imovel) {
+      throw new Error(
+        `O imóvel "${it.nome}" não foi encontrado na ficha.`
+      );
+    }
+
+    houveUsoEspecial = true;
+
+    descricao.push(`🏠 Imóvel utilizado: ${it.nome}`);
+  }
+
+  if (!isConsumivel) {
+    totalD10 += Number(it.dado) || 0;
+
+    // Só desgasta itens comuns.
+    if (!it._tipoEspecial) {
+      descricao.push(`Item: ${it.nome} (${it.dado})`);
+
+      await desgastarItem(
+        jogadorSelecionadoEmail,
+        it._itemUid || it.nome,
+        1,
+        it
+      );
+    }
+  }
+}
 
     if (acaoCasting > 0) { totalD10 += acaoCasting; descricao.push(`Casting: ${acaoCasting}`); }
     if (acaoEmbuicao > 0) { totalD10 += acaoEmbuicao; descricao.push(`Embuição: ${acaoEmbuicao}`); }
@@ -2025,7 +2325,17 @@ async function rolarAcaoConjunta() {
       const itemEncontrado = todosItens.find(it => it.nome === acaoItem);
       if (itemEncontrado?.tipoDano && itemEncontrado.tipoDano !== "Nenhum") tipoDanoMensagem = itemEncontrado.tipoDano;
     }
-
+// SALVA VEÍCULOS E IMÓVEIS UTILIZADOS
+if (houveUsoEspecial) {
+  await setDoc(
+    doc(db, "fichas", jogadorSelecionadoEmail),
+    {
+      veiculos: veiculosAtualizados,
+      imoveis: imoveisAtualizados
+    },
+    { merge: true }
+  );
+}
     const docRef = await addDoc(collection(db, "acoesConjuntas"), {
       lider: jogadorSelecionadoEmail,
       participantes: [jogadorSelecionadoEmail, ...jogadoresConjunto],
@@ -2084,7 +2394,13 @@ async function rolarAcao() {
     // 🟢 DEFINE OS TIPOS
   const isFurtiva = acaoTipos.includes("furtividade");
   const isFurtivaAtiva = isFurtiva && acaoFurtividadeSubTipo === "ativa";
-  const isDano = acaoTipos.includes("dano") || isFurtivaAtiva;
+  const isOportunidade = acaoTipos.includes("oportunidade");
+
+  const isDano =
+    acaoTipos.includes("dano") ||
+    isFurtivaAtiva ||
+    isOportunidade;
+
   const isLivre = acaoTipos.includes("livre");
   const isManipulacao = acaoTipos.includes("manipulacao");
 
@@ -2119,8 +2435,28 @@ async function rolarAcao() {
     alert("Selecione: 🛡️ Esquiva ou ⚔️ Contragolpe");
     return;
   }
-  
-    setRolagemEmAndamento(true);
+
+  // 🟢 GUARDA A ÚLTIMA CONFIGURAÇÃO PARA REPETIÇÃO
+  if (acaoModo === "acao") {
+    setUltimaConfiguracaoAcao({
+      acaoAtributo,
+      acaoPericia,
+      acaoPericia2,
+      acaoItens: acaoItens.map(it => ({ ...it })),
+      acaoCasting,
+      acaoEmbuicao,
+      acaoHabilidadeSelecionada,
+      acaoHabilidadeDado,
+      acaoHabilidadeCustoPE,
+      acaoDebuffs: acaoDebuffs.map(d => ({ ...d })),
+      acaoBonusVariavelLista: acaoBonusVariavelLista.map(b => ({ ...b })),
+      acaoValorDificuldade,
+      acaoTipos: [...acaoTipos],
+      acaoFurtividadeSubTipo
+    });
+  }
+
+  setRolagemEmAndamento(true);
     
     // 🟢 DECLARAÇÕES MOVIDAS PRA CÁ (evita TDZ)
     const pvAtual = Number(fichaJogador?.pontosVida || 0);
@@ -2246,34 +2582,156 @@ if (acaoAtributo && fichaJogador?.atributos) {
       if (acaoPericia2 === "aura") custoTotalEnergia += 1;
     }
     
-        // 🟢 ITENS - VALIDAR DURABILIDADE E ADICIONAR DADOS (MÚLTIPLOS)
-    const itensParaProcessar = acaoItens.filter(it => it?.nome);
-    const todosItensRef = [
-      ...(fichaJogador?.equipamentos || []),
-      ...(fichaJogador?.vestes || []),
-      ...(fichaJogador?.diversos || [])
-    ];
-    
-    for (const it of itensParaProcessar) {
-      const itemCompleto = it._itemUid
-        ? todosItensRef.find(x => x._uid === it._itemUid)
-        : todosItensRef.find(x => x.nome === it.nome);
-      const isConsumivel = it.consumivel && it.consumivel !== "Nenhum";
-      
-      if (isConsumivel) {
-        descricao.push(`🧪 Consumível: ${it.nome} (${it.consumivelPercentual || 100}%)`);
-      } else {
-        if (itemCompleto && (itemCompleto.durabilidade || 100) <= 1) {
-          alert(`⚠️ O item "${it.nome}" está muito danificado e não pode ser usado!`);
-          setRolagemEmAndamento(false);
-          return;
-        }
-        totalD10 += Number(it.dado) || 0;
-        descricao.push(`Item: ${it.nome} (${it.dado})`);
-        // 🟢 Degrada o item EXATO pelo _uid (fallback por nome)
-        await desgastarItem(jogadorSelecionadoEmail, it._itemUid || it.nome, 1);
+const itensParaProcessar = acaoItens.filter(it => it?.nome);
+
+const todosItensRef = [
+  ...(fichaJogador?.equipamentos || []),
+  ...(fichaJogador?.vestes || []),
+  ...(fichaJogador?.diversos || []),
+  ...(fichaJogador?.inventariosSecundarios || []).flatMap(inv => inv.itens || [])
+];
+
+const veiculosAtualizados = [
+  ...(fichaJogador?.veiculos || [])
+];
+
+const imoveisAtualizados = [
+  ...(fichaJogador?.imoveis || [])
+];
+
+const veiculosJaConsumidos = new Set();
+
+let houveUsoEspecial = false;
+
+for (const it of itensParaProcessar) {
+  const itemCompleto =
+    it._tipoEspecial === "veiculo"
+      ? veiculosAtualizados[it._indiceEspecial]
+      : it._tipoEspecial === "imovel"
+        ? imoveisAtualizados[it._indiceEspecial]
+        : it._itemUid
+          ? todosItensRef.find(x => x._uid === it._itemUid)
+          : todosItensRef.find(x => x.nome === it.nome);
+
+  // ==========================================
+  // VEÍCULO: CONSUMO DE 2% DE COMBUSTÍVEL
+  // ==========================================
+
+  if (it._tipoEspecial === "veiculo" && itemCompleto) {
+    const indice = it._indiceEspecial;
+
+    if (!veiculosJaConsumidos.has(indice)) {
+      const combustivelAtual = Number(
+        veiculosAtualizados[indice]?.combustivel ?? 100
+      );
+
+      if (combustivelAtual < 2) {
+        alert(
+          `Combustível insuficiente em "${it.nome}". É necessário ter pelo menos 2%.`
+        );
+
+        return;
       }
+
+const veiculo = veiculosAtualizados[indice];
+const novaBase = veiculo.__desgasteBase;
+
+const durabilidadeAtual = Number(veiculo.durabilidade ?? 100);
+
+if (durabilidadeAtual <= 1) {
+  alert(
+    `O veículo "${veiculo.nome}" está sem durabilidade suficiente para ser utilizado!`
+  );
+
+  setRolagemEmAndamento(false);
+  return;
+}
+
+veiculosAtualizados[indice] = {
+  ...veiculo,
+
+  // Consumo por ação
+  combustivel: Math.max(0, combustivelAtual - 2),
+
+  // Desgaste por ação
+  durabilidade: Math.max(0, durabilidadeAtual - 1),
+
+  // Atualiza a referência-base para o calendário
+  ...(novaBase
+    ? {
+        __desgasteBase: {
+          ...novaBase,
+
+          combustivel: Math.max(
+            0,
+            Number(novaBase.combustivel ?? combustivelAtual) - 2
+          ),
+
+          durabilidade: Math.max(
+            0,
+            Number(novaBase.durabilidade ?? durabilidadeAtual) - 1
+          )
+        }
+      }
+    : {})
+};
+
+      veiculosJaConsumidos.add(indice);
+      houveUsoEspecial = true;
+
+descricao.push(
+  `🚗 Veículo utilizado: ${it.nome} (-2% combustível, -1% durabilidade)`
+);
     }
+  }
+
+  // ==========================================
+  // IMÓVEL
+  // ==========================================
+
+  if (it._tipoEspecial === "imovel" && itemCompleto) {
+    houveUsoEspecial = true;
+
+    descricao.push(
+      `🏠 Imóvel utilizado: ${it.nome}`
+    );
+  }
+
+  const isConsumivel =
+    it.consumivel && it.consumivel !== "Nenhum";
+
+  if (isConsumivel) {
+    descricao.push(
+      `🧪 Consumível: ${it.nome} (${it.consumivelPercentual || 100}%)`
+    );
+
+  } else {
+    if (
+      itemCompleto &&
+      Number(itemCompleto.durabilidade ?? 100) <= 1
+    ) {
+      alert(
+        `⚠️ O item "${it.nome}" está muito danificado e não pode ser usado!`
+      );
+
+      return;
+    }
+
+    totalD10 += Number(it.dado) || 0;
+
+    // Apenas itens comuns perdem durabilidade por ação.
+    if (!it._tipoEspecial) {
+      descricao.push(`Item: ${it.nome} (${it.dado})`);
+
+      await desgastarItem(
+        jogadorSelecionadoEmail,
+        it._itemUid || it.nome,
+        1,
+        it
+      );
+    }
+  }
+}
     
     if (acaoCasting > 0) {
       totalD10 += acaoCasting;
@@ -2312,7 +2770,17 @@ if (acaoHabilidadeSelecionada) {
     const novaEnergia = energiaAtual - custoTotalEnergia;
     setEnergiaAtual(novaEnergia);
     await setDoc(doc(db, "fichas", jogadorSelecionadoEmail), { pontosEnergia: novaEnergia }, { merge: true });
-    
+    // SALVA VEÍCULOS E IMÓVEIS UTILIZADOS NA AÇÃO
+if (houveUsoEspecial) {
+  await setDoc(
+    doc(db, "fichas", jogadorSelecionadoEmail),
+    {
+      veiculos: veiculosAtualizados,
+      imoveis: imoveisAtualizados
+    },
+    { merge: true }
+  );
+}
     let numGolpes = 1;
     let nomeTracoGolpe = "";
     const todosItens = [
@@ -2395,6 +2863,14 @@ if (acaoHabilidadeSelecionada) {
     // 🟢 Formata cada linha da descrição com cores e ícones por tipo
     const descricaoColorida = descricao.map(colorirLinhaAcao);
     const partesDescricao = descricaoColorida.join("\n");
+
+    // 🟢 IMAGENS DOS ITENS UTILIZADOS NA AÇÃO
+    const imagensItensAcao = acaoItens
+      .filter(it => it?.imagem)
+      .map(it => ({
+        nome: it.nome,
+        imagem: it.imagem
+      }));
     
     // 🟢 ============= VERIFICAR CRÍTICO E ERRO CRÍTICO =============
     let isCritico = false;
@@ -2418,13 +2894,13 @@ if (acaoHabilidadeSelecionada) {
       if (hab?.tipoDano && hab.tipoDano !== "Nenhum") tipoDanoMensagem = hab.tipoDano;
     }
     if (tipoDanoMensagem === "Nenhum" && acaoItem) {
-      const todosItens = [
-        ...(fichaJogador?.equipamentos || []),
-        ...(fichaJogador?.vestes || []),
-        ...(fichaJogador?.diversos || [])
-      ];
-      const itemEncontrado = todosItens.find(it => it.nome === acaoItem);
-      if (itemEncontrado?.tipoDano && itemEncontrado.tipoDano !== "Nenhum") tipoDanoMensagem = itemEncontrado.tipoDano;
+      const itemEncontrado = acaoItens.find(
+        it => it.nome === acaoItem
+      );
+
+      if (itemEncontrado?.tipoDano && itemEncontrado.tipoDano !== "Nenhum") {
+        tipoDanoMensagem = itemEncontrado.tipoDano;
+      }
     }
     
     // 🟢 MONTAR MENSAGEM (ANTES do Pós-Choque)
@@ -2493,6 +2969,7 @@ if (acaoHabilidadeSelecionada) {
         custoTotalEnergia,
         novaEnergia,
         mensagem,
+        itensImagens: imagensItensAcao
       };
       
       setPosChoquePendente(dadosPrimeiraRolagem);
@@ -2588,12 +3065,10 @@ if (acaoHabilidadeSelecionada) {
       
       // 2. Se não tem habilidade, verifica item
       if (tipoDanoAcao === "Nenhum" && acaoItem) {
-        const todosItens = [
-          ...(fichaJogador?.equipamentos || []),
-          ...(fichaJogador?.vestes || []),
-          ...(fichaJogador?.diversos || [])
-        ];
-        const itemEncontrado = todosItens.find(it => it.nome === acaoItem);
+        const itemEncontrado = acaoItens.find(
+          it => it.nome === acaoItem
+        );
+
         if (itemEncontrado?.tipoDano && itemEncontrado.tipoDano !== "Nenhum") {
           tipoDanoAcao = itemEncontrado.tipoDano;
         }
@@ -2606,25 +3081,57 @@ if (acaoHabilidadeSelecionada) {
       const usaApenasLuta = acaoPericia === "luta" && !acaoItem && !acaoHabilidadeSelecionada;
       const ignorarArmaduraDemolidor = temDemolidor && usaApenasLuta;
       
-            await setDoc(pendenteRef, {
-        atacante: jogadorSelecionadoEmail,
-        alvo: acaoAlvo,
-        tipo: "dano",
-        valorAtaque: total,
-        dadosRolados: rolls,
-        itemUsado: acaoItem || null,
-        habilidadeUsada: acaoHabilidadeSelecionada || null,
-        tipoDanoAtaque: tipoDanoAcao,
-        isCritico: isCritico,
-        isErroCritico: isErroCritico,
-        ignorarArmaduraDemolidor,
-        timestamp: serverTimestamp(),
-        resolvida: false
-      });
-      if (ignorarArmaduraDemolidor) {
-        mensagem += `\n\n💪 **DEMOLIDOR:** Ignorando 50% da armadura do alvo!`;
+      if (isOportunidade) {
+        // ⚡ GOLPE DE OPORTUNIDADE:
+        // O alvo não recebe uma janela de reação.
+        // O total da rolagem é o dano bruto.
+        // Somente a armadura normal é considerada.
+
+        const resultadoOportunidade = await aplicarDano(
+          acaoAlvo,
+          total,
+          "Nenhum",
+          jogadorSelecionadoEmail,
+          ignorarArmaduraDemolidor
+        );
+
+        const nomeAlvoOportunidade =
+          fichasMap[acaoAlvo]?.nome || acaoAlvo;
+
+        mensagem += `\n\n⚡ **GOLPE DE OPORTUNIDADE!**`;
+        mensagem += `\n🎯 Alvo: **${nomeAlvoOportunidade}**`;
+        mensagem += `\n💥 Dano bruto: **${total}**`;
+        mensagem += `\n🛡️ Armadura: **${resultadoOportunidade.armadura}**`;
+        mensagem += `\n💔 Dano final: **${resultadoOportunidade.danoFinal}**`;
+        mensagem += `\n❤️ PV restantes: **${resultadoOportunidade.pvRestante}**`;
+        mensagem += `\n\n🚫 O alvo não pode reagir a este golpe.`;
+
+        if (resultadoOportunidade.efeitos?.length > 0) {
+          mensagem += `\n\n📋 Efeitos:\n${resultadoOportunidade.efeitos.join("\n")}`;
+        }
+      } else {
+        await setDoc(pendenteRef, {
+          atacante: jogadorSelecionadoEmail,
+          alvo: acaoAlvo,
+          tipo: "dano",
+          valorAtaque: total,
+          dadosRolados: rolls,
+          itemUsado: acaoItem || null,
+          habilidadeUsada: acaoHabilidadeSelecionada || null,
+          tipoDanoAtaque: tipoDanoAcao,
+          isCritico: isCritico,
+          isErroCritico: isErroCritico,
+          ignorarArmaduraDemolidor,
+          timestamp: serverTimestamp(),
+          resolvida: false
+        });
+
+        if (ignorarArmaduraDemolidor) {
+          mensagem += `\n\n💪 **DEMOLIDOR:** Ignorando 50% da armadura do alvo!`;
+        }
+
+        mensagem += `\n\n🎯 Alvo: **${fichasMap[acaoAlvo]?.nome || acaoAlvo}**\n⚠️ Aguardando reação...`;
       }
-      mensagem += `\n\n🎯 Alvo: **${fichasMap[acaoAlvo]?.nome || acaoAlvo}**\n⚠️ Aguardando reação...`;
     }
     // 🟢 SE FOR REAÇÃO: Envia como o personagem que reagiu
             // 🟢 SE FOR PARTICIPANTE DE AÇÃO CONJUNTA
@@ -2769,6 +3276,7 @@ if (acaoHabilidadeSelecionada) {
         secretRolls: isDadoSecreto ? rolls : null,
         secretTotal: isDadoSecreto ? total : null,
         secretText: isDadoSecreto ? mensagem.replace(/\[[\d,\s]+\]/g, '[***]').replace(/\*\*\d+\*\*/g, '***') : null,
+        itensImagens: imagensItensAcao,
         timestamp: serverTimestamp(),
       });
     }
@@ -4019,10 +4527,55 @@ useEffect(() => {
                           wordBreak: 'break-word'
                         }}>
                           {/* 🟢 AQUI ELE USA A FUNÇÃO QUE TRANSFORMA AS TAGS EM CORES */}
-                          <div dangerouslySetInnerHTML={{ 
-                            __html: renderCombatText(!isMaster && m.secretText ? m.secretText : m.text) 
+                          <div dangerouslySetInnerHTML={{
+                            __html: renderCombatText(!isMaster && m.secretText ? m.secretText : m.text)
                           }} />
                         </Typography>
+
+                        {m.itensImagens?.length > 0 && (
+                          <Box sx={{
+                            display: "flex",
+                            flexWrap: "wrap",
+                            gap: 1,
+                            mt: 1.5
+                          }}>
+                            {m.itensImagens.map((item, index) => (
+                              <Box
+                                key={`${item.nome}-${index}`}
+                                onClick={() => {
+                                  setLightboxImage(item.imagem);
+                                  setZoom(1);
+                                }}
+                                sx={{
+                                  width: 58,
+                                  height: 58,
+                                  borderRadius: "50%",
+                                  overflow: "hidden",
+                                  border: "2px solid #00e0ff",
+                                  boxShadow: "0 0 12px #00e0ff66",
+                                  cursor: "zoom-in",
+                                  transition: "all 0.2s",
+                                  "&:hover": {
+                                    transform: "scale(1.12)",
+                                    boxShadow: "0 0 18px #00e0ff"
+                                  }
+                                }}
+                                title={item.nome}
+                              >
+                                <Box
+                                  component="img"
+                                  src={item.imagem}
+                                  alt={item.nome}
+                                  sx={{
+                                    width: "100%",
+                                    height: "100%",
+                                    objectFit: "cover"
+                                  }}
+                                />
+                              </Box>
+                            ))}
+                          </Box>
+                        )}
     {/* 🟢 Mostra os dados rolados se existirem e não for secreto */}
     {/* 🟢 Se for secreto, mostra indicador */}
     {isMaster && m.secretText && (
@@ -4498,6 +5051,44 @@ useEffect(() => {
           <Typography component="div" variant="subtitle1" sx={{ color: '#94a3b8', ml: 1 }}>
             - {fichaJogador?.nome || userNick}
           </Typography>
+
+          {acaoModo === "acao" && ultimaConfiguracaoAcao && (
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => {
+                const cfg = ultimaConfiguracaoAcao;
+
+                setAcaoAtributo(cfg.acaoAtributo || "");
+                setAcaoPericia(cfg.acaoPericia || "");
+                setAcaoPericia2(cfg.acaoPericia2 || "");
+                setAcaoItens((cfg.acaoItens || []).map(it => ({ ...it })));
+                setAcaoCasting(cfg.acaoCasting || 0);
+                setAcaoEmbuicao(cfg.acaoEmbuicao || 0);
+                setAcaoHabilidadeSelecionada(cfg.acaoHabilidadeSelecionada || "");
+                setAcaoHabilidadeDado(cfg.acaoHabilidadeDado || 0);
+                setAcaoHabilidadeCustoPE(cfg.acaoHabilidadeCustoPE || 0);
+                setAcaoDebuffs((cfg.acaoDebuffs || []).map(d => ({ ...d })));
+                setAcaoBonusVariavelLista((cfg.acaoBonusVariavelLista || []).map(b => ({ ...b })));
+                setAcaoValorDificuldade(cfg.acaoValorDificuldade || "");
+                setAcaoTipos([...(cfg.acaoTipos || [])]);
+                setAcaoFurtividadeSubTipo(cfg.acaoFurtividadeSubTipo || "");
+
+                // O alvo não é recuperado automaticamente.
+                setAcaoAlvo("");
+              }}
+              sx={{
+                ml: "auto",
+                color: "#00e0ff",
+                borderColor: "#00e0ff",
+                fontSize: "0.65rem",
+                whiteSpace: "nowrap"
+              }}
+            >
+              ↻ REPETIR ÚLTIMA
+            </Button>
+          )}
+
           {acoesPendentes.length > 0 && acaoModo === "reacao" && (
             <Chip 
               label={`⚔️ ${fichasMap[acoesPendentes[0]?.atacante]?.nome || 'Atacante'}`}
@@ -4943,72 +5534,266 @@ useEffect(() => {
   
   {acaoItens.map((it, idx) => {
     // 🟢 FILTRA por categoria da ação: normal ↔ normal, consumível ↔ consumível. Insumíveis excluídos.
-    const todosItens = [
-      ...(fichaJogador?.equipamentos || []).map(x => ({ ...x, categoria: 'equipamentos' })),
-      ...(fichaJogador?.vestes || []).map(x => ({ ...x, categoria: 'vestes' })),
-      ...(fichaJogador?.diversos || []).map(x => ({ ...x, categoria: 'diversos' })),
-    ].filter(x => {
-      if (!x.nome) return false;
-      if (x.insumivel && x.insumivel !== "Nenhum") return false; // Insumíveis vão pelo modal próprio
-      const isConsum = x.consumivel && x.consumivel !== "Nenhum";
-      if (!categoriaAcao) return true;
-      if (categoriaAcao === "consumivel") return isConsum;
-      return !isConsum;
-    });
-    return (
-      <Box key={it.uid} sx={{ mb: 1, p: 1, bgcolor: '#0f172a', border: '1px solid #334155', borderRadius: 1 }}>
-        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-          <FormControl fullWidth size="small">
-            <Select
-              value={it._itemUid || it.nome || ""}
-              displayEmpty
-              onChange={(e) => {
-                const valorSelect = e.target.value;
-                const enc = valorSelect ? todosItens.find(x => (x._uid || x.nome) === valorSelect) : null;
-                const nome = enc?.nome || "";
-                const novos = [...acaoItens];
-                novos[idx] = {
-                  ...it,
-                  nome,
-                  _itemUid: enc?._uid || null, // 🟢 armazena uid do item específico
-                  dado: (enc?.consumivel && enc.consumivel !== "Nenhum") ? 0 : (enc?.dado || 0),
-                  tipoDano: enc?.tipoDano || "Nenhum",
-                  consumivel: enc?.consumivel || "Nenhum",
-                  consumivelTipo: enc?.consumivel && enc.consumivel !== "Nenhum" ? enc.consumivel : "",
-                  consumivelValor: enc?.consumivelValor || 0,
-                  consumivelPercentual: enc?.consumivelPercentual || 100,
-                  categoria: enc?.categoria || "",
-                };
-                setAcaoItens(novos);
-              }}
-              renderValue={() => {
-                if (!it.nome) return <em style={{ color: '#64748b', fontSize: '0.8rem' }}>Selecione um item...</em>;
-                return (
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
-                    <Typography sx={{ color: '#fff', fontWeight: 'bold', fontSize: '0.8rem' }}>{it.nome}</Typography>
-                    {it.dado > 0 && <Chip label={`🎲${it.dado}`} size="small" sx={{ bgcolor: '#1e3a5f', color: '#00e0ff', height: 18, fontSize: '0.55rem' }} />}
-                    {it.tipoDano && it.tipoDano !== "Nenhum" && <Chip label={it.tipoDano} size="small" sx={{ bgcolor: '#1e3a5f', color: '#ef4444', height: 18, fontSize: '0.55rem' }} />}
-                    {it.consumivel && it.consumivel !== "Nenhum" && <Chip label={`🧪${it.consumivel}`} size="small" sx={{ bgcolor: '#1e3a5f', color: '#4caf50', height: 18, fontSize: '0.55rem' }} />}
-                  </Box>
-                );
-              }}
-              sx={{ color: '#fff', bgcolor: '#0a0a12', borderRadius: 1, fontSize: '0.8rem' }}
-              MenuProps={{ PaperProps: { sx: { bgcolor: '#1a1a2e', color: '#fff', maxHeight: 400 } } }}
-            >
-              <MenuItem value="">Nenhum</MenuItem>
-              {todosItens.map((item, i) => (
-                <MenuItem key={`${item.categoria}-${i}`} value={item._uid || item.nome}>
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                    <Typography sx={{ color: '#fff', fontWeight: 'bold' }}>{item.nome}</Typography>
-                    <Chip label={`🎲${item.dado || 1}`} size="small" sx={{ bgcolor: '#1e3a5f', color: '#00e0ff', height: 18, fontSize: '0.55rem' }} />
-                    <Chip label={`🔧${item.durabilidade || 100}%`} size="small" sx={{ bgcolor: '#1e3a5f', color: '#ff9800', height: 18, fontSize: '0.55rem' }} />
-                    {item.tipoDano && item.tipoDano !== "Nenhum" && <Chip label={item.tipoDano} size="small" sx={{ bgcolor: '#1e3a5f', color: '#ef4444', height: 18, fontSize: '0.55rem' }} />}
-                    {item.consumivel && item.consumivel !== "Nenhum" && <Chip label={`🧪${item.consumivel}`} size="small" sx={{ bgcolor: '#1e3a5f', color: '#4caf50', height: 18, fontSize: '0.55rem' }} />}
-                  </Box>
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
+const todosItens = [
+  ...(fichaJogador?.equipamentos || []).map((x, i) => ({
+    ...x,
+    categoria: "equipamentos",
+    tipoEspecial: null,
+    grupo: "EQUIPAMENTOS",
+    chaveAcao: x._uid || `equipamentos-${i}-${x.nome}`
+  })),
+
+  ...(fichaJogador?.vestes || []).map((x, i) => ({
+    ...x,
+    categoria: "vestes",
+    tipoEspecial: null,
+    grupo: "VESTES",
+    chaveAcao: x._uid || `vestes-${i}-${x.nome}`
+  })),
+
+  ...(fichaJogador?.diversos || []).map((x, i) => ({
+    ...x,
+    categoria: "diversos",
+    tipoEspecial: null,
+    grupo: "DIVERSOS",
+    chaveAcao: x._uid || `diversos-${i}-${x.nome}`
+  })),
+
+  ...(fichaJogador?.inventariosSecundarios || []).flatMap((inv, indiceInv) =>
+    (inv.itens || []).map((x, indiceItem) => ({
+      ...x,
+      categoria: "inventarioSecundario",
+      tipoEspecial: null,
+      indiceInventarioSecundario: indiceInv,
+      indiceItemSecundario: indiceItem,
+      grupo: `INVENTÁRIO SECUNDÁRIO — ${inv.nome || `Inventário ${indiceInv + 2}`}`,
+      chaveAcao: x._uid || `secundario-${indiceInv}-${indiceItem}-${x.nome}`
+    }))
+  ),
+
+  ...(fichaJogador?.imoveis || []).map((x, i) => ({
+    ...x,
+    categoria: "imoveis",
+    tipoEspecial: "imovel",
+    indiceEspecial: i,
+    grupo: "IMÓVEIS",
+    chaveAcao: x._uid || `imovel-${i}-${x.nome}`
+  })),
+
+  ...(fichaJogador?.veiculos || []).map((x, i) => ({
+    ...x,
+    categoria: "veiculos",
+    tipoEspecial: "veiculo",
+    indiceEspecial: i,
+    grupo: "VEÍCULOS",
+    chaveAcao: x._uid || `veiculo-${i}-${x.nome}`
+  }))
+].filter(x => {
+  if (!x.nome) return false;
+  if (x.insumivel && x.insumivel !== "Nenhum") return false;
+
+  const isConsum = x.consumivel && x.consumivel !== "Nenhum";
+
+  if (!categoriaAcao) return true;
+  if (categoriaAcao === "consumivel") return isConsum;
+
+  return !isConsum;
+});
+
+return (
+  <Box key={it.uid} sx={{ mb: 1, p: 1, bgcolor: '#0f172a', border: '1px solid #334155', borderRadius: 1 }}>
+    <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+      <FormControl fullWidth size="small">
+        <Select
+          value={it._chaveAcao || it._itemUid || it.nome || ""}
+          displayEmpty
+          onChange={(e) => {
+            const valorSelect = e.target.value;
+
+            const enc = valorSelect
+              ? todosItens.find(x => x.chaveAcao === valorSelect)
+              : null;
+
+            const novos = [...acaoItens];
+
+            novos[idx] = {
+              ...it,
+              nome: enc?.nome || "",
+              imagem: enc?.imagem || "",
+              _chaveAcao: enc?.chaveAcao || null,
+              _itemUid: enc?._uid || null,
+              _tipoEspecial: enc?.tipoEspecial || null,
+              _indiceEspecial: enc?.indiceEspecial ?? null,
+              _indiceInventarioSecundario: enc?.indiceInventarioSecundario ?? null,
+              _indiceItemSecundario: enc?.indiceItemSecundario ?? null,
+              dado: (enc?.consumivel && enc.consumivel !== "Nenhum") ? 0 : (enc?.dado || 0),
+              tipoDano: enc?.tipoDano || "Nenhum",
+              consumivel: enc?.consumivel || "Nenhum",
+              consumivelTipo: enc?.consumivel && enc.consumivel !== "Nenhum" ? enc.consumivel : "",
+              consumivelValor: enc?.consumivelValor || 0,
+              consumivelPercentual: enc?.consumivelPercentual || 100,
+              categoria: enc?.categoria || ""
+            };
+
+            setAcaoItens(novos);
+          }}
+          renderValue={() => {
+            if (!it.nome) {
+              return <em style={{ color: '#64748b', fontSize: '0.8rem' }}>Selecione um item...</em>;
+            }
+
+            return (
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                {it.imagem && (
+                  <Box
+                    component="img"
+                    src={it.imagem}
+                    sx={{
+                      width: 34,
+                      height: 34,
+                      borderRadius: "50%",
+                      objectFit: "cover",
+                      border: "2px solid #00e0ff",
+                      boxShadow: "0 0 8px #00e0ff66"
+                    }}
+                  />
+                )}
+
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
+                  <Typography sx={{ color: '#fff', fontWeight: 'bold', fontSize: '0.8rem' }}>
+                    {it.nome}
+                  </Typography>
+
+                  {it.dado > 0 && (
+                    <Chip label={`🎲${it.dado}`} size="small" sx={{ bgcolor: '#1e3a5f', color: '#00e0ff', height: 18, fontSize: '0.55rem' }} />
+                  )}
+
+                  {it.tipoDano && it.tipoDano !== "Nenhum" && (
+                    <Chip label={it.tipoDano} size="small" sx={{ bgcolor: '#1e3a5f', color: '#ef4444', height: 18, fontSize: '0.55rem' }} />
+                  )}
+
+                  {it.consumivel && it.consumivel !== "Nenhum" && (
+                    <Chip label={`🧪${it.consumivel}`} size="small" sx={{ bgcolor: '#1e3a5f', color: '#4caf50', height: 18, fontSize: '0.55rem' }} />
+                  )}
+                </Box>
+              </Box>
+            );
+          }}
+          sx={{ color: '#fff', bgcolor: '#0a0a12', borderRadius: 1, fontSize: '0.8rem' }}
+          MenuProps={{
+            PaperProps: {
+              sx: {
+                bgcolor: '#1a1a2e',
+                color: '#fff',
+                maxHeight: 450
+              }
+            }
+          }}
+        >
+          <MenuItem value="">Nenhum</MenuItem>
+{todosItens.map((item, i) => (
+  <MenuItem
+    key={item.chaveAcao}
+    value={item.chaveAcao}
+    sx={{
+      display: "flex",
+      alignItems: "center",
+      gap: 1,
+      py: 1,
+      borderTop:
+        i === 0 || todosItens[i - 1].grupo !== item.grupo
+          ? "2px solid #00e0ff55"
+          : "none",
+      bgcolor: "#1a1a2e",
+      "&:hover": {
+        bgcolor: "#263449"
+      },
+      "&.Mui-selected": {
+        bgcolor: "#164e63",
+        "&:hover": {
+          bgcolor: "#155e75"
+        }
+      }
+    }}
+  >
+    <Box sx={{ display: "flex", alignItems: "center", gap: 1, width: "100%" }}>
+      {item.imagem ? (
+        <Box
+          component="img"
+          src={item.imagem}
+          alt={item.nome}
+          sx={{
+            width: 42,
+            height: 42,
+            borderRadius: "50%",
+            objectFit: "cover",
+            border: "2px solid #00e0ff",
+            boxShadow: "0 0 10px #00e0ff55",
+            flexShrink: 0
+          }}
+        />
+      ) : (
+        <Box
+          sx={{
+            width: 42,
+            height: 42,
+            borderRadius: "50%",
+            border: "2px solid #475569",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            color: "#64748b",
+            flexShrink: 0
+          }}
+        >
+          ◈
+        </Box>
+      )}
+
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 0.4, minWidth: 0 }}>
+        <Typography sx={{ color: "#00e0ff", fontSize: "0.6rem", fontWeight: "bold" }}>
+          {item.grupo}
+        </Typography>
+
+        <Typography sx={{ color: "#fff", fontWeight: "bold", fontSize: "0.8rem" }}>
+          {item.nome}
+        </Typography>
+
+        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.4 }}>
+          <Chip
+            label={`🎲${item.dado || 1}`}
+            size="small"
+            sx={{ bgcolor: "#1e3a5f", color: "#00e0ff", height: 18, fontSize: "0.55rem" }}
+          />
+
+          <Chip
+            label={`🔧${item.durabilidade ?? 100}%`}
+            size="small"
+            sx={{ bgcolor: "#1e3a5f", color: "#ff9800", height: 18, fontSize: "0.55rem" }}
+          />
+
+          {item.tipoDano && item.tipoDano !== "Nenhum" && (
+            <Chip
+              label={item.tipoDano}
+              size="small"
+              sx={{ bgcolor: "#1e3a5f", color: "#ef4444", height: 18, fontSize: "0.55rem" }}
+            />
+          )}
+
+          {item.consumivel && item.consumivel !== "Nenhum" && (
+            <Chip
+              label={`🧪${item.consumivel}`}
+              size="small"
+              sx={{ bgcolor: "#1e3a5f", color: "#4caf50", height: 18, fontSize: "0.55rem" }}
+            />
+          )}
+        </Box>
+      </Box>
+    </Box>
+  </MenuItem>
+))}
+        </Select>
+      </FormControl>
           <IconButton size="small" onClick={() => setAcaoItens(acaoItens.filter((_, i) => i !== idx))} sx={{ color: '#ef4444' }}>
             <DeleteIcon fontSize="small" />
           </IconButton>
@@ -5147,7 +5932,8 @@ useEffect(() => {
                     { id: "dano", label: "☠️ Dano", color: "#ef4444" },
                     { id: "furtividade", label: "🌫️ Furtividade", color: "#3b82f6" },
                     { id: "manipulacao", label: "🧠 Manipulação", color: "#a855f7" },
-                    { id: "livre", label: "🎭 Livre", color: "#00e0ff" }
+                    { id: "livre", label: "🎭 Livre", color: "#00e0ff" },
+                    { id: "oportunidade", label: "⚡ Golpe de Oportunidade", color: "#f97316" }
                   ].map((tipo) => {
                     const isChecked = acaoTipos.includes(tipo.id);
                     return (
