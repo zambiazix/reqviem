@@ -86,23 +86,38 @@ function Conquistas({ userEmail, userNick, isMaster, onClose }) {
   const [conquistasDesbloqueadas, setConquistasDesbloqueadas] = useState({});
   const [filtroCategoria, setFiltroCategoria] = useState("todas");
   const [notificacoes, setNotificacoes] = useState([]);
+  const [conquistasCarregadas, setConquistasCarregadas] = useState(false);
+
+const notificacaoTimersRef = useRef(new Map());
+const notificacaoIdRef = useRef(0);
   const [fichaData, setFichaData] = useState(null);
   const [xpMap, setXpMap] = useState({});
+// CARREGAR CONQUISTAS DO JOGADOR
+useEffect(() => {
+  if (!userEmail) return;
 
-  // 🟢 CARREGAR CONQUISTAS DO JOGADOR
-  useEffect(() => {
-    if (!userEmail) return;
-    const ref = doc(db, "conquistas", userEmail);
-    const unsub = onSnapshot(ref, (snap) => {
-      if (snap.exists()) {
-        setConquistasDesbloqueadas(snap.data().desbloqueadas || {});
-      } else {
-        setConquistasDesbloqueadas({});
-        setDoc(ref, { desbloqueadas: {} });
+  const ref = doc(db, "conquistas", userEmail);
+
+  const unsub = onSnapshot(ref, async (snap) => {
+    if (snap.exists()) {
+      setConquistasDesbloqueadas(snap.data().desbloqueadas || {});
+    } else {
+      setConquistasDesbloqueadas({});
+
+      try {
+        await setDoc(ref, { desbloqueadas: {} });
+      } catch (error) {
+        console.error("Erro ao criar documento de conquistas:", error);
       }
-    });
-    return () => unsub();
-  }, [userEmail]);
+    }
+
+    setConquistasCarregadas(true);
+  }, (error) => {
+    console.error("Erro ao carregar conquistas:", error);
+  });
+
+  return () => unsub();
+}, [userEmail]);
 
   // 🟢 CARREGAR FICHA DO JOGADOR
   useEffect(() => {
@@ -129,7 +144,7 @@ function Conquistas({ userEmail, userNick, isMaster, onClose }) {
 
   // 🟢 VERIFICAR E DESBLOQUEAR CONQUISTAS
   useEffect(() => {
-    if (!userEmail || !fichaData) return;
+    if (!userEmail || !fichaData || !conquistasCarregadas) return;
     
     const verificar = async () => {
       const novas = { ...conquistasDesbloqueadas };
@@ -190,9 +205,24 @@ function Conquistas({ userEmail, userNick, isMaster, onClose }) {
       if (itensCraftados.length >= 10 && !novas["craft_10"]) { novas["craft_10"] = { data: Date.now() }; mudou = true; }
       if (itensCraftados.length >= 50 && !novas["craft_50"]) { novas["craft_50"] = { data: Date.now() }; mudou = true; }
       // Conquista de colecionador
-      const totalDesbloqueadas = Object.keys(novas).length;
-      if (totalDesbloqueadas >= 20 && !novas["colecionador"]) { novas["colecionador"] = { data: Date.now() }; mudou = true; }
-      if (totalDesbloqueadas >= CONQUISTAS.length && !novas["completista"]) { novas["completista"] = { data: Date.now() }; mudou = true; }
+// CONQUISTA DE COLECIONADOR
+let totalDesbloqueadas = Object.keys(novas).length;
+
+if (totalDesbloqueadas >= 20 && !novas["colecionador"]) {
+  novas["colecionador"] = { data: Date.now() };
+  mudou = true;
+}
+
+totalDesbloqueadas = Object.keys(novas).length;
+
+// COMPLETISTA: todas as outras conquistas precisam estar desbloqueadas
+if (
+  totalDesbloqueadas >= CONQUISTAS.length - 1 &&
+  !novas["completista"]
+) {
+  novas["completista"] = { data: Date.now() };
+  mudou = true;
+}
       
       if (mudou) {
         setConquistasDesbloqueadas(novas);
@@ -227,24 +257,88 @@ function Conquistas({ userEmail, userNick, isMaster, onClose }) {
     window.addEventListener('desbloquearCraft', handleCraftConquista);
     return () => window.removeEventListener('desbloquearCraft', handleCraftConquista);
   }, [conquistasDesbloqueadas, userEmail]);
-  // 🟢 MOSTRAR NOTIFICAÇÃO ESTILO STEAM
-  const mostrarNotificacao = (conquista) => {
-    const id = Date.now();
-    setNotificacoes(prev => [...prev, { id, ...conquista }]);
-    
-    // Tocar som
-    try {
-      const audio = new Audio("data:audio/wav;base64,UklGRnoGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQoGAACBhYqFbF1fdV1rYFJTXFxTWFNWVVVUU1JRUVBPUU9OTk1MS0pJSkhHR0ZFRURDQkJBQD8+Pj08PDs7Ojo5OTg4Nzc2NjU1NDQzMzIyMTAwLy8uLi0tLCwrKikoKCcmJiUkJCMiISAgHx8eHR0cGxsaGRgYFxYWFRQUExIREA8PDg0NDAsKCQgHBgUEAwIBAA==");
-      audio.volume = 0.5;
-      audio.play().catch(() => {});
-    } catch {}
-    
-    // Remover após 5 segundos
-    setTimeout(() => {
-      setNotificacoes(prev => prev.filter(n => n.id !== id));
-    }, 5000);
-  };
+// NOTIFICAÇÃO CENTRALIZADA COM SOM ORIGINAL
+const mostrarNotificacao = (conquista) => {
+  const id = ++notificacaoIdRef.current;
 
+  setNotificacoes(prev => [
+    ...prev,
+    { ...conquista, id, saindo: false }
+  ]);
+
+  // Som original de conquista: sequência crescente de notas
+  try {
+    const AudioContextClass =
+      window.AudioContext || window.webkitAudioContext;
+
+    if (AudioContextClass) {
+      const audioCtx = new AudioContextClass();
+
+      const tocarNota = (frequencia, inicio, duracao) => {
+        const oscillator = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+
+        oscillator.type = "triangle";
+        oscillator.frequency.setValueAtTime(
+          frequencia,
+          audioCtx.currentTime + inicio
+        );
+
+        gain.gain.setValueAtTime(0, audioCtx.currentTime + inicio);
+        gain.gain.linearRampToValueAtTime(
+          0.16,
+          audioCtx.currentTime + inicio + 0.025
+        );
+        gain.gain.exponentialRampToValueAtTime(
+          0.001,
+          audioCtx.currentTime + inicio + duracao
+        );
+
+        oscillator.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        oscillator.start(audioCtx.currentTime + inicio);
+        oscillator.stop(audioCtx.currentTime + inicio + duracao);
+      };
+
+      tocarNota(660, 0, 0.22);
+      tocarNota(880, 0.13, 0.25);
+      tocarNota(1100, 0.29, 0.45);
+
+      setTimeout(() => {
+        audioCtx.close().catch(() => {});
+      }, 1200);
+    }
+  } catch (error) {
+    console.warn("Não foi possível reproduzir o som da conquista:", error);
+  }
+
+  // Começa a saída após aproximadamente 2,6 segundos
+  const timerSaida = setTimeout(() => {
+    setNotificacoes(prev =>
+      prev.map(n => n.id === id ? { ...n, saindo: true } : n)
+    );
+  }, 2600);
+
+  // Remove após aproximadamente 3 segundos
+  const timerRemocao = setTimeout(() => {
+    setNotificacoes(prev => prev.filter(n => n.id !== id));
+    notificacaoTimersRef.current.delete(id);
+  }, 3000);
+
+  notificacaoTimersRef.current.set(id, [timerSaida, timerRemocao]);
+};
+
+// LIMPAR TEMPORIZADORES AO FECHAR O COMPONENTE
+useEffect(() => {
+  return () => {
+    notificacaoTimersRef.current.forEach(timers => {
+      timers.forEach(timer => clearTimeout(timer));
+    });
+
+    notificacaoTimersRef.current.clear();
+  };
+}, []);
   // 🟢 OUVIR EVENTOS EXTERNOS DE CONQUISTA
   useEffect(() => {
     const handleConquista = (e) => {
@@ -282,54 +376,142 @@ function Conquistas({ userEmail, userNick, isMaster, onClose }) {
 
   return createPortal(
     <>
-      {/* NOTIFICAÇÕES ESTILO STEAM */}
-      {notificacoes.map((n, index) => {
-        const raridade = RARIDADES[n.raridade];
-        return (
-          <Paper
-            key={n.id}
-            elevation={10}
-            sx={{
-              position: "fixed",
-              bottom: 20 + (index * 90),
-              right: 20,
-              zIndex: 999999,
-              bgcolor: "#1a1a2e",
-              border: `2px solid ${raridade.cor}`,
-              borderRadius: 2,
-              p: 1.5,
-              display: "flex",
-              alignItems: "center",
-              gap: 1.5,
-              minWidth: 300,
-              maxWidth: 400,
-              animation: "slideInRight 0.5s ease-out",
-              boxShadow: `0 8px 32px rgba(0,0,0,0.8), 0 0 20px ${raridade.cor}44`,
-              "@keyframes slideInRight": {
-                "0%": { transform: "translateX(400px)", opacity: 0 },
-                "100%": { transform: "translateX(0)", opacity: 1 },
-              },
-            }}
-          >
-            <Box sx={{ fontSize: "2.5rem", minWidth: 50, textAlign: 'center' }}>{n.icone}</Box>
-            <Box sx={{ flex: 1 }}>
-              <Typography sx={{ color: raridade.cor, fontWeight: 'bold', fontSize: '0.85rem' }}>
-                🏆 Conquista Desbloqueada!
-              </Typography>
-              <Typography sx={{ color: '#fff', fontWeight: 'bold', fontSize: '0.9rem' }}>
-                {n.nome}
-              </Typography>
-              <Typography sx={{ color: '#94a3b8', fontSize: '0.7rem' }}>
-                {n.desc}
-              </Typography>
-            </Box>
-            <IconButton size="small" onClick={() => setNotificacoes(prev => prev.filter(x => x.id !== n.id))} sx={{ color: '#94a3b8' }}>
-              <CloseIcon fontSize="small" />
-            </IconButton>
-          </Paper>
-        );
-      })}
+{/* NOTIFICAÇÕES CENTRALIZADAS */}
+{notificacoes.map((n, index) => {
+  const raridade = RARIDADES[n.raridade] || RARIDADES.comum;
 
+  return (
+    <Paper
+      key={n.id}
+      elevation={20}
+      sx={{
+        position: "fixed",
+        top: `calc(50% + ${(index - (notificacoes.length - 1) / 2) * 110}px)`,
+        left: "50%",
+        width: "min(440px, calc(100vw - 32px))",
+        zIndex: 999999,
+        transform: "translate(-50%, -50%)",
+        bgcolor: "#101827",
+        color: "#fff",
+        border: `2px solid ${raridade.cor}`,
+        borderRadius: 3,
+        p: 2,
+        display: "flex",
+        alignItems: "center",
+        gap: 2,
+        overflow: "hidden",
+        boxShadow: `
+          0 0 15px ${raridade.cor}66,
+          0 0 40px ${raridade.cor}33,
+          0 15px 50px rgba(0,0,0,0.8)
+        `,
+        animation: n.saindo
+          ? "conquistaSaida 0.4s ease-in forwards"
+          : "conquistaEntrada 0.45s cubic-bezier(.2,.8,.2,1) forwards",
+
+        "@keyframes conquistaEntrada": {
+          "0%": {
+            opacity: 0,
+            transform: "translate(-50%, -50%) scale(0.65)",
+            filter: "blur(8px)"
+          },
+          "70%": {
+            opacity: 1,
+            transform: "translate(-50%, -50%) scale(1.04)",
+            filter: "blur(0)"
+          },
+          "100%": {
+            opacity: 1,
+            transform: "translate(-50%, -50%) scale(1)"
+          }
+        },
+
+        "@keyframes conquistaSaida": {
+          "0%": {
+            opacity: 1,
+            transform: "translate(-50%, -50%) scale(1)"
+          },
+          "100%": {
+            opacity: 0,
+            transform: "translate(-50%, -50%) scale(0.8)",
+            filter: "blur(5px)"
+          }
+        },
+
+        "&::before": {
+          content: '""',
+          position: "absolute",
+          top: 0,
+          left: 0,
+          width: "100%",
+          height: 3,
+          background: `linear-gradient(90deg, transparent, ${raridade.cor}, transparent)`
+        }
+      }}
+    >
+      <Box
+        sx={{
+          fontSize: "3rem",
+          minWidth: 65,
+          textAlign: "center",
+          filter: `drop-shadow(0 0 12px ${raridade.cor}88)`
+        }}
+      >
+        {n.icone}
+      </Box>
+
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography
+          sx={{
+            color: raridade.cor,
+            fontWeight: 900,
+            fontSize: "0.75rem",
+            letterSpacing: 1.5,
+            textTransform: "uppercase",
+            mb: 0.5
+          }}
+        >
+          🏆 Conquista desbloqueada!
+        </Typography>
+
+        <Typography
+          sx={{
+            color: "#fff",
+            fontWeight: 900,
+            fontSize: "1.1rem",
+            lineHeight: 1.2,
+            textShadow: `0 0 12px ${raridade.cor}66`
+          }}
+        >
+          {n.nome}
+        </Typography>
+
+        <Typography
+          sx={{
+            color: "#aab7ca",
+            fontSize: "0.8rem",
+            mt: 0.5
+          }}
+        >
+          {n.desc}
+        </Typography>
+
+        <Chip
+          label={raridade.label}
+          size="small"
+          sx={{
+            mt: 1,
+            bgcolor: `${raridade.cor}22`,
+            color: raridade.cor,
+            border: `1px solid ${raridade.cor}66`,
+            fontWeight: "bold",
+            height: 21
+          }}
+        />
+      </Box>
+    </Paper>
+  );
+})}
       {/* JANELA PRINCIPAL */}
       <Paper elevation={10} sx={{ position: "fixed", left: posicao.x, top: posicao.y, width: minimizado ? 300 : tamanho.width, height: minimizado ? 48 : tamanho.height, bgcolor: "#0f172a", color: "#fff", borderRadius: 2, border: "2px solid #ffd700", zIndex: 9998, display: "flex", flexDirection: "column", overflow: "hidden", boxShadow: "0 0 30px rgba(255,215,0,0.2), 0 8px 32px rgba(0,0,0,0.8)" }}>
         <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", p: 1, bgcolor: "#2a1a00", cursor: "move", minHeight: 40, borderBottom: "1px solid #ffd70044" }}

@@ -18,6 +18,8 @@ import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import ZoomInIcon from "@mui/icons-material/ZoomIn";
 import SearchIcon from "@mui/icons-material/Search";
+import SendIcon from "@mui/icons-material/Send";
+import ImageIcon from "@mui/icons-material/Image";
 import { db } from "../firebaseConfig";
 import { collection, doc, getDocs, setDoc, deleteDoc, onSnapshot, updateDoc } from "firebase/firestore";
 
@@ -875,6 +877,63 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
     input.click();
   };
 
+  // Envio de imagens ao chat pelo evento já suportado pelo Chat.jsx.
+  const enviarImagemAoChat = (url, titulo = "Imagem do comércio") => {
+    if (!url) return;
+    let recebeuResposta = false;
+    window.dispatchEvent(new CustomEvent("reqviem:enviar-imagem-chat", {
+      detail: {
+        url: normalizarUrlImagem(url), titulo,
+        onResult: (resultado) => {
+          recebeuResposta = true;
+          if (resultado?.ok) alert("Imagem enviada ao chat!");
+          else alert(resultado?.message || "Não foi possível enviar a imagem ao chat.");
+        },
+      },
+    }));
+    window.setTimeout(() => { if (!recebeuResposta) alert("O chat não respondeu ao envio. Verifique se está aberto."); }, 10000);
+  };
+
+  // Upload diretamente pelo modal da galeria, salvando no Firestore.
+  const uploadImagemNaGaleria = async (tipo, arquivos) => {
+    const files = Array.from(arquivos || []);
+    if (!files.length) return;
+    const galeria = tipo === "loja" ? galeriaLojaAberta : galeriaItemAberta;
+    const id = galeria?.id;
+    if (!id || !selectedPais?.id || !selectedCidade?.id || (tipo === "item" && !selectedLoja?.id)) {
+      alert("Não foi possível identificar o registro para salvar as imagens.");
+      return;
+    }
+    try {
+      const urls = [];
+      for (const file of files) {
+        const fd = new FormData(); fd.append("image", file);
+        const res = await fetch(`https://api.imgbb.com/1/upload?key=${IMGBB_API_KEY}`, { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok || !data?.success) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+        const url = getImagemDireta(data); if (url) urls.push(url);
+      }
+      if (!urls.length) throw new Error("Nenhuma imagem foi enviada.");
+      const novasImagens = [...(galeria.imagens || []), ...urls];
+      if (tipo === "loja") {
+        await updateDoc(doc(db, "comercio_paises", selectedPais.id, "cidades", selectedCidade.id, "lojas", id), {
+          donoImagem: galeria.donoImagem || novasImagens[0] || "", donoImagens: novasImagens,
+        });
+        setGaleriaLojaAberta(prev => prev ? { ...prev, imagens: novasImagens, donoImagem: prev.donoImagem || novasImagens[0] } : prev);
+        setLojas(prev => prev.map(loja => loja.id === id ? { ...loja, donoImagem: loja.donoImagem || novasImagens[0], donoImagens: novasImagens } : loja));
+      } else {
+        await updateDoc(doc(db, "comercio_paises", selectedPais.id, "cidades", selectedCidade.id, "lojas", selectedLoja.id, "itens", id), {
+          imagem: galeria.imagem || novasImagens[0] || "", imagens: novasImagens,
+        });
+        setGaleriaItemAberta(prev => prev ? { ...prev, imagens: novasImagens, imagem: prev.imagem || novasImagens[0] } : prev);
+        setItens(prev => prev.map(item => item.id === id ? { ...item, imagem: item.imagem || novasImagens[0], imagens: novasImagens } : item));
+      }
+    } catch (err) {
+      console.error(`Erro ao enviar imagens da galeria (${tipo}):`, err);
+      alert("Não foi possível salvar as imagens: " + err.message);
+    }
+  };
+
   // 🟢 COMPRAR ITEM (com suporte a variedades e itens inclusos)
   const comprarItem = async () => {
     if (!comprandoItem || !currentUserEmail) return;
@@ -1558,7 +1617,7 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
                               {l.donoImagem ? <img src={normalizarUrlImagem(l.donoImagem)} alt="" loading="lazy" decoding="async" style={{ width: 48, height: 48, borderRadius: 2, objectFit: "cover", cursor: "zoom-in", border: "2px solid rgba(168,85,247,0.5)" }}
                                 onClick={(e) => { e.stopPropagation(); setLightboxImage(normalizarUrlImagem(l.donoImagem)); setZoom(1); }} /> :
                                 <Box sx={{ width: 48, height: 48, borderRadius: 2, bgcolor: "rgba(51, 65, 85, 0.8)", display: "flex", alignItems: "center", justifyContent: "center", border: "2px solid rgba(168,85,247,0.3)" }}>🏪</Box>}
-                              <IconButton size="small" title="Abrir galeria da loja" onClick={(e) => { e.stopPropagation(); const imgs = l.donoImagens?.length ? l.donoImagens : (l.donoImagem ? [l.donoImagem] : []); if (imgs.length) { setGaleriaLojaAberta({ ...l, imagens: imgs }); setIndiceGaleriaLoja(0); } }} sx={{ position: 'absolute', right: -9, top: -9, width: 23, height: 23, bgcolor: '#7c3aed', color: '#fff', border: '1px solid #c4b5fd', '&:hover': { bgcolor: '#6d28d9' } }}><PhotoLibraryIcon sx={{ fontSize: 14 }} /></IconButton>
+                              <IconButton size="small" title="Abrir galeria da loja" onClick={(e) => { e.stopPropagation(); const imgs = l.donoImagens?.length ? l.donoImagens : (l.donoImagem ? [l.donoImagem] : []); setGaleriaLojaAberta({ ...l, id: l.id, imagens: imgs }); setIndiceGaleriaLoja(0); }} sx={{ position: 'absolute', right: -9, top: -9, width: 23, height: 23, bgcolor: '#7c3aed', color: '#fff', border: '1px solid #c4b5fd', '&:hover': { bgcolor: '#6d28d9' } }}><PhotoLibraryIcon sx={{ fontSize: 14 }} /></IconButton>
                             </Box>
                             <Box sx={{ flex: 1, minWidth: 0 }}>
                               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.3 }}>
@@ -1659,9 +1718,9 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
                                 <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.5, minWidth: 65 }}>
                                   <Box sx={{ position: 'relative', width: 60, height: 60 }}>
                                     {(item.imagem || item.imagens?.[0]) ? <img src={normalizarUrlImagem(item.imagem || item.imagens?.[0])} alt="" loading="lazy" decoding="async" style={{ width: 60, height: 60, borderRadius: 8, objectFit: "cover", cursor: "pointer" }}
-                                      onClick={() => { setLightboxImage(normalizarUrlImagem(item.imagem || item.imagens?.[0])); setZoom(1); }} /> :
+                                      onClick={(e) => { e.stopPropagation(); const imgs = item.imagens?.length ? item.imagens.filter(Boolean) : [item.imagem].filter(Boolean); setIndiceGaleriaItem(0); setGaleriaItemAberta({ ...item, imagens: imgs }); }} /> :
                                       <Box sx={{ width: 60, height: 60, borderRadius: 2, bgcolor: "#1e293b", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "1.5rem" }}>📦</Box>}
-                                    {(item.imagens?.length || 0) > 1 && <Tooltip title="Abrir galeria de imagens"><IconButton size="small" onClick={(e) => { e.stopPropagation(); setIndiceGaleriaItem(0); setGaleriaItemAberta({ nome: item.nome, imagens: item.imagens.filter(Boolean) }); }} sx={{ position: 'absolute', top: -7, right: -7, width: 23, height: 23, bgcolor: '#0f172a', color: '#00e0ff', border: '1px solid #00e0ff', '&:hover': { bgcolor: '#164e63' } }}><SearchIcon sx={{ fontSize: 14 }} /></IconButton></Tooltip>}
+                                    <Tooltip title="Abrir galeria de imagens"><IconButton size="small" onClick={(e) => { e.stopPropagation(); const imgs = item.imagens?.length ? item.imagens.filter(Boolean) : [item.imagem].filter(Boolean); setIndiceGaleriaItem(0); setGaleriaItemAberta({ ...item, imagens: imgs }); }} sx={{ position: 'absolute', top: -7, right: -7, width: 23, height: 23, bgcolor: '#0f172a', color: '#00e0ff', border: '1px solid #00e0ff', '&:hover': { bgcolor: '#164e63' } }}><PhotoLibraryIcon sx={{ fontSize: 14 }} /></IconButton></Tooltip>
                                     {(item.estoque || 0) <= 0 && (
                                       <Box sx={{
                                         position: 'absolute',
@@ -3118,7 +3177,11 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
           <Typography sx={{ fontWeight: 900 }}>{galeriaLojaAberta?.nome || 'Galeria da loja'}</Typography>
           <IconButton onClick={() => setGaleriaLojaAberta(null)} sx={{ color: '#fff' }}><CloseIcon /></IconButton>
         </DialogTitle>
-        <DialogContent sx={{ bgcolor: '#080d18', py: 4 }}>
+        <DialogContent sx={{ bgcolor: '#080d18', py: 3 }}>
+          <Box sx={{ display: 'flex', justifyContent: 'center', gap: 1, flexWrap: 'wrap', mb: 3 }}>
+            {isMaster && <Button component="label" size="small" variant="outlined" startIcon={<ImageIcon />} sx={{ color: '#c4b5fd', borderColor: '#8b5cf6' }}>Adicionar imagens<input hidden type="file" accept="image/*" multiple onChange={e => { uploadImagemNaGaleria("loja", e.target.files); e.target.value = ''; }} /></Button>}
+            {galeriaLojaAberta?.imagens?.[indiceGaleriaLoja] && <Button size="small" variant="contained" startIcon={<SendIcon />} onClick={() => enviarImagemAoChat(galeriaLojaAberta.imagens[indiceGaleriaLoja], galeriaLojaAberta.nome || 'Imagem da loja')} sx={{ bgcolor: '#0369a1' }}>Enviar imagem ao chat</Button>}
+          </Box>
           {galeriaLojaAberta?.imagens?.length > 0 && (() => {
             const imgs = galeriaLojaAberta.imagens; const total = imgs.length;
             const anterior = (indiceGaleriaLoja - 1 + total) % total; const proxima = (indiceGaleriaLoja + 1) % total;
@@ -3130,6 +3193,9 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
               <IconButton disabled={total < 2} onClick={() => setIndiceGaleriaLoja(proxima)} sx={{ color: '#c084fc' }}><ChevronRightIcon /></IconButton>
             </Box>;
           })()}
+          <Typography sx={{ mt: 2, textAlign: 'center', color: '#e9d5ff', fontSize: { xs: '1rem', sm: '1.15rem' }, fontWeight: 900, letterSpacing: 0.4, textShadow: '0 0 12px #a855f755', overflowWrap: 'anywhere' }}>
+            {galeriaLojaAberta?.nome || 'Loja'}
+          </Typography>
           <Box sx={{ display: 'flex', justifyContent: 'center', gap: 1, mt: 3 }}>{(galeriaLojaAberta?.imagens || []).map((_, idx) => <Box key={idx} onClick={() => setIndiceGaleriaLoja(idx)} sx={{ width: 9, height: 9, borderRadius: '50%', bgcolor: idx === indiceGaleriaLoja ? '#c084fc' : '#475569', cursor: 'pointer' }} />)}</Box>
           <Box sx={{ display: 'flex', justifyContent: 'center', mt: 2 }}><Button startIcon={<ZoomInIcon />} onClick={() => { const src = galeriaLojaAberta?.imagens?.[indiceGaleriaLoja]; if (src) { setLightboxImage(normalizarUrlImagem(src)); setZoom(1); } }} sx={{ color: '#c4b5fd' }}>Ampliar imagem</Button></Box>
         </DialogContent>
@@ -3141,7 +3207,11 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
           <Typography sx={{ fontWeight: 900 }}>{galeriaItemAberta?.nome || 'Galeria do item'}</Typography>
           <IconButton onClick={() => setGaleriaItemAberta(null)} sx={{ color: '#fff' }}><CloseIcon /></IconButton>
         </DialogTitle>
-        <DialogContent sx={{ bgcolor: '#080d18', py: 4 }}>
+        <DialogContent sx={{ bgcolor: '#080d18', py: 3 }}>
+          <Box sx={{ display: 'flex', justifyContent: 'center', gap: 1, flexWrap: 'wrap', mb: 3 }}>
+            {isMaster && <Button component="label" size="small" variant="outlined" startIcon={<ImageIcon />} sx={{ color: '#7dd3fc', borderColor: '#0891b2' }}>Adicionar imagens<input hidden type="file" accept="image/*" multiple onChange={e => { uploadImagemNaGaleria("item", e.target.files); e.target.value = ''; }} /></Button>}
+            {galeriaItemAberta?.imagens?.[indiceGaleriaItem] && <Button size="small" variant="contained" startIcon={<SendIcon />} onClick={() => enviarImagemAoChat(galeriaItemAberta.imagens[indiceGaleriaItem], galeriaItemAberta.nome || 'Imagem do item')} sx={{ bgcolor: '#0369a1' }}>Enviar imagem ao chat</Button>}
+          </Box>
           {galeriaItemAberta?.imagens?.length > 0 && (() => {
             const imgs = galeriaItemAberta.imagens;
             const total = imgs.length;
@@ -3167,6 +3237,9 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
               <IconButton onClick={() => setIndiceGaleriaItem(proxima)} sx={{ color: '#00e0ff' }}>›</IconButton>
             </Box>;
           })()}
+          <Typography sx={{ mt: 2, textAlign: 'center', color: '#cffafe', fontSize: { xs: '1rem', sm: '1.15rem' }, fontWeight: 900, letterSpacing: 0.4, textShadow: '0 0 12px #00e0ff55', overflowWrap: 'anywhere' }}>
+            {galeriaItemAberta?.nome || 'Item'}
+          </Typography>
           <Box sx={{ display: 'flex', justifyContent: 'center', gap: 1, mt: 3 }}>{(galeriaItemAberta?.imagens || []).map((_, idx) => <Box key={idx} onClick={() => setIndiceGaleriaItem(idx)} sx={{ width: 9, height: 9, borderRadius: '50%', bgcolor: idx === indiceGaleriaItem ? '#00e0ff' : '#475569', cursor: 'pointer', boxShadow: idx === indiceGaleriaItem ? '0 0 10px #00e0ff' : 'none' }} />)}</Box>
         </DialogContent>
       </Dialog>

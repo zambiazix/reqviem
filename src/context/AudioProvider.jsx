@@ -151,6 +151,8 @@ useEffect(() => {
     // already playing?
     if (audioObjects.current[full]) {
       try {
+        // Garante loop também ao retomar uma faixa já criada.
+        audioObjects.current[full].audio.loop = true;
         await audioObjects.current[full].audio.play();
       } catch (e) {
         console.warn("Erro ao retomar áudio existente:", e);
@@ -163,6 +165,7 @@ useEffect(() => {
     // create audio element and WebAudio nodes
     const audio = new Audio(full);
     audio.crossOrigin = "anonymous";
+    // Todas as faixas da SoundBoard repetem continuamente até receberem pausa.
     audio.loop = true;
     audio.preload = "auto";
 
@@ -279,7 +282,8 @@ useEffect(() => {
       url: u,
       playing: true,
       volume: Math.round((audioObjects.current[u]?.volume ?? 1) * 100),
-      name: audioObjects.current[u]?.name || u.split("/").pop()?.replace(/\.[^/.]+$/, "") || "Música",
+      // Nunca publicar o nome original/arquivo da faixa no estado compartilhado.
+      name: audioObjects.current[u]?.name || "Áudio",
     }));
     
     // 🟢 Adiciona o ID do socket para identificar mudanças locais

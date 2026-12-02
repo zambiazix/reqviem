@@ -974,16 +974,16 @@ const getCorAtributo = (nome) => {
     return "normal";
   }, [acaoItens]);
 
-  // 🟢 VMS: bloqueado em reação, dano ou furtividade
+  // 🟢 VMS: bloqueado em reações e ações que causam dano.
+  // Furtividade passiva pode usar VMS opcionalmente.
   const vmsBloqueado =
     acaoModo === "reacao" ||
     acaoTipos.includes("dano") ||
-    acaoTipos.includes("furtividade");
+    (acaoTipos.includes("furtividade") && acaoFurtividadeSubTipo === "ativa");
 
   const vmsMotivoBloqueio =
     acaoModo === "reacao" ? "🔒 VMS desativado em Reações"
-    : acaoTipos.includes("furtividade") ? "🔒 VMS desativado em Ações Furtivas"
-    : acaoTipos.includes("dano") ? "🔒 VMS desativado em Ações de Combate"
+    : (acaoTipos.includes("dano") || acaoFurtividadeSubTipo === "ativa") ? "🔒 VMS desativado em ações que causam dano"
     : "";
 
   const podeAdicionarItemAcao = () => {
@@ -2286,8 +2286,15 @@ descricao.push(
     
     if (penalidadeFomeSede > 0) {
         totalD10 = Math.max(1, totalD10 - penalidadeFomeSede);
-        descricao.push(`🍖 Penalidade Fome/Sede: -${penalidadeFomeSede} dado(s) (Mín. 1)`);
+        descricao.push(`🍖 Penalidade Fome/Sede: -${penalidadeFomeSede} dado(s)`);
     }
+
+    // 🟢 Bônus e debuffs alteram a QUANTIDADE DE D10, não o resultado.
+    const totalDebuffDados = acaoDebuffs.reduce((soma, d) => soma + (Number(d.valor) || 0), 0);
+    const totalBonusDados = acaoBonusVariavelLista.reduce((soma, b) => soma + (Number(b.valor) || 0), 0);
+    if (totalDebuffDados > 0) descricao.push(`Debuffs: -${totalDebuffDados}d10`);
+    if (totalBonusDados > 0) descricao.push(`Bônus: +${totalBonusDados}d10`);
+    totalD10 = Math.max(1, totalD10 - totalDebuffDados + totalBonusDados);
 
     const fatorSorte = sorteAzarMap[userEmail];
     const rolls = [];
@@ -2302,11 +2309,6 @@ descricao.push(
       rolls.push(valor);
       total += valor;
     }
-
-    const totalDebuff = acaoDebuffs.reduce((soma, d) => soma + d.valor, 0);
-    if (totalDebuff > 0) total = Math.max(0, total - totalDebuff);
-    const totalBonus = acaoBonusVariavelLista.reduce((soma, b) => soma + b.valor, 0);
-    if (totalBonus > 0) total += totalBonus;
 
     const temDez = rolls.some(r => r === 10);
     const temUm = rolls.some(r => r === 1);
@@ -2410,10 +2412,10 @@ async function rolarAcao() {
     return;
   }
     
-  // 🟢 VMS é OBRIGATÓRIO em Ações que não causam dano (Manipulação, Livre) e não são Furtivas
+  // 🟢 VMS é obrigatório em ações livres/manipulação; furtividade passiva aceita VMS opcional.
   const requiresVMS = acaoModo !== "reacao" && !isDano && !isFurtiva;
   if (requiresVMS && !acaoValorDificuldade) {
-    alert("🎭 Esta é uma AÇÃO livre — preencha o VMS (Valor Mínimo de Sucesso)!\n\nPara ações com dano ou furtividade, o VMS não se aplica.");
+    alert("🎭 Esta ação precisa de um VMS (Valor Mínimo de Sucesso)!");
     return;
   }
 
@@ -2823,8 +2825,15 @@ if (houveUsoEspecial) {
     
     if (penalidadeFomeSede > 0) {
         totalD10 = Math.max(1, totalD10 - penalidadeFomeSede);
-        descricao.push(`🍖 Penalidade Fome/Sede: -${penalidadeFomeSede} dado(s) (Mín. 1)`);
+        descricao.push(`🍖 Penalidade Fome/Sede: -${penalidadeFomeSede} dado(s)`);
     }
+
+    // 🟢 Bônus e debuffs alteram a QUANTIDADE DE D10, não o resultado.
+    const totalDebuffDados = acaoDebuffs.reduce((soma, d) => soma + (Number(d.valor) || 0), 0);
+    const totalBonusDados = acaoBonusVariavelLista.reduce((soma, b) => soma + (Number(b.valor) || 0), 0);
+    if (totalDebuffDados > 0) descricao.push(`Debuffs: -${totalDebuffDados}d10`);
+    if (totalBonusDados > 0) descricao.push(`Bônus: +${totalBonusDados}d10`);
+    totalD10 = Math.max(1, totalD10 - totalDebuffDados + totalBonusDados);
 
     const rollsPorGolpe = [];
     let total = 0;
@@ -2845,20 +2854,6 @@ if (houveUsoEspecial) {
     }
     const rolls = rollsPorGolpe.flat();
     
-    // 🟢 APLICAR DEBUFFS (subtrai do total)
-    const totalDebuff = acaoDebuffs.reduce((soma, d) => soma + d.valor, 0);
-    if (totalDebuff > 0) {
-      const totalAntes = total;
-      total = Math.max(0, total - totalDebuff); // nunca negativo
-      descricao.push(`Debuffs: -${totalDebuff} (${totalAntes} → ${total})`);
-    }
-        // 🟢 APLICAR BÔNUS VARIÁVEL (adiciona ao total)
-    const totalBonus = acaoBonusVariavelLista.reduce((soma, b) => soma + b.valor, 0);
-    if (totalBonus > 0) {
-      const totalAntes = total;
-      total += totalBonus;
-      descricao.push(`Bônus: +${totalBonus} (${totalAntes} → ${total})`);
-    }
     
     // 🟢 Formata cada linha da descrição com cores e ícones por tipo
     const descricaoColorida = descricao.map(colorirLinhaAcao);
@@ -6189,7 +6184,7 @@ return (
               
               {acaoDebuffs.length === 0 && (
                 <Typography variant="caption" sx={{ color: '#64748b' }}>
-                  Nenhum debuff.
+                  Nenhum debuff. Cada ponto remove 1d10 da rolagem.
                 </Typography>
               )}
               
@@ -6219,7 +6214,7 @@ return (
                     }}
                   />
                   <Typography variant="caption" sx={{ color: '#64748b' }}>
-                    (-{debuff.valor})
+                    (-{debuff.valor}d10)
                   </Typography>
                   <IconButton 
                     size="small" 
@@ -6233,7 +6228,7 @@ return (
               
               {acaoDebuffs.length > 0 && (
                 <Typography variant="caption" sx={{ color: '#ef4444', display: 'block', mt: 1, fontWeight: 'bold' }}>
-                  🔻 Total: -{acaoDebuffs.reduce((soma, d) => soma + d.valor, 0)}
+                  🔻 Total: -{acaoDebuffs.reduce((soma, d) => soma + d.valor, 0)}d10
                 </Typography>
               )}
             </Paper>
@@ -6242,7 +6237,7 @@ return (
             <Paper sx={{ p: 2, bgcolor: '#1a1a2e', border: '1px solid #4caf50' }}>
               <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
                 <Typography variant="subtitle2" sx={{ color: '#4caf50' }}>
-                  🟢 Bônus
+                  🟢 Buffs (+d10)
                 </Typography>
                 <Button
                   size="small"
@@ -6262,7 +6257,7 @@ return (
               
               {acaoBonusVariavelLista.length === 0 && (
                 <Typography variant="caption" sx={{ color: '#64748b' }}>
-                  Nenhum bônus.
+                  Nenhum bônus. Cada ponto adiciona 1d10 à rolagem.
                 </Typography>
               )}
               
@@ -6292,7 +6287,7 @@ return (
                     }}
                   />
                   <Typography variant="caption" sx={{ color: '#64748b' }}>
-                    (+{bonus.valor})
+                    (+{bonus.valor}d10)
                   </Typography>
                   <IconButton 
                     size="small" 
@@ -6306,12 +6301,12 @@ return (
               
               {acaoBonusVariavelLista.length > 0 && (
                 <Typography variant="caption" sx={{ color: '#4caf50', display: 'block', mt: 1, fontWeight: 'bold' }}>
-                  🟢 Total: +{acaoBonusVariavelLista.reduce((soma, b) => soma + b.valor, 0)}
+                  🟢 Total: +{acaoBonusVariavelLista.reduce((soma, b) => soma + b.valor, 0)}d10
                 </Typography>
               )}
             </Paper>
 
-            {/* VD — OBRIGATÓRIO em Ação livre, BLOQUEADO em Combate/Furtiva/Reação */}
+            {/* VMS obrigatório em ações livres; opcional em furtividade passiva; bloqueado em dano/reação */}
             <TextField
               label="🎯 VMS (Valor Mínimo de Sucesso)"
               type="number"
@@ -6345,7 +6340,7 @@ return (
               }}
               helperText={(() => {
                 if (vmsBloqueado) return vmsMotivoBloqueio;
-                const totalD10Modal =
+                const totalD10ModalBase =
                   (acaoAtributo && Number(fichaJogador?.atributos?.[acaoAtributo]) || 0) +
                   (acaoPericia && Number(fichaJogador?.pericias?.[acaoPericia]) || 0) +
                   (acaoPericia2 && Number(fichaJogador?.pericias?.[acaoPericia2]) || 0) +
@@ -6353,8 +6348,12 @@ return (
                   (Number(acaoCasting) || 0) +
                   (Number(acaoEmbuicao) || 0) +
                   (Number(acaoHabilidadeDado) || 0);
-                const vmsRec = totalD10Modal > 0 ? Math.round(totalD10Modal * 10 * 0.5 + 1) : 0;
-                return `🔒 Obrigatório para Ações livres. Sucesso se resultado ≥ VMS (1-1000).${vmsRec > 0 ? ` VMS recomendado: ${vmsRec}` : ''}`;
+                const totalDebuffModal = acaoDebuffs.reduce((soma, d) => soma + (Number(d.valor) || 0), 0);
+                const totalBuffModal = acaoBonusVariavelLista.reduce((soma, b) => soma + (Number(b.valor) || 0), 0);
+                const totalD10Modal = Math.max(1, totalD10ModalBase - totalDebuffModal + totalBuffModal);
+                const vmsRec = totalD10ModalBase > 0 ? Math.round(totalD10Modal * 10 * 0.5 + 1) : 0;
+                const furtivaPassiva = acaoTipos.includes("furtividade") && acaoFurtividadeSubTipo === "passiva";
+                return `${furtivaPassiva ? "Opcional na Furtividade Passiva. Se preenchido, o resultado será comparado ao VMS. " : "Obrigatório para Ações livres. "}Sucesso se resultado ≥ VMS (1-1000).${vmsRec > 0 ? ` VMS recomendado: ${vmsRec}` : ''}`;
               })()}
               FormHelperTextProps={{
                 sx: {
@@ -6376,10 +6375,15 @@ return (
                 </Typography>
                 <Typography variant="body2" sx={{ color: '#94a3b8' }}>
                   Total de d10: <strong style={{ color: '#fff' }}>
-                    {(acaoAtributo && fichaJogador?.atributos?.[acaoAtributo] || 0) + 
-                     (acaoPericia && fichaJogador?.pericias?.[acaoPericia] || 0) +
-                     (acaoPericia2 && fichaJogador?.pericias?.[acaoPericia2] || 0) +
-                     acaoItemDado + acaoCasting + acaoEmbuicao + acaoHabilidadeDado}
+                    {Math.max(
+                      1,
+                      (Number(fichaJogador?.atributos?.[acaoAtributo]) || 0) +
+                      (Number(fichaJogador?.pericias?.[acaoPericia]) || 0) +
+                      (Number(fichaJogador?.pericias?.[acaoPericia2]) || 0) +
+                      acaoItemDado + acaoCasting + acaoEmbuicao + acaoHabilidadeDado -
+                      acaoDebuffs.reduce((soma, d) => soma + (Number(d.valor) || 0), 0) +
+                      acaoBonusVariavelLista.reduce((soma, b) => soma + (Number(b.valor) || 0), 0)
+                    )}
                   </strong>
                 </Typography>
                 {acaoEmbuicao > 0 && (
@@ -6394,12 +6398,12 @@ return (
                 )}
                 {acaoDebuffs.length > 0 && (
                   <Typography variant="caption" sx={{ color: '#ef4444', display: 'block' }}>
-                    🔻 Penalidade: -{acaoDebuffs.reduce((soma, d) => soma + d.valor, 0)}
+                    🔻 Debuff: -{acaoDebuffs.reduce((soma, d) => soma + d.valor, 0)}d10
                   </Typography>
                 )}
                 {acaoBonusVariavelLista.length > 0 && (
                   <Typography variant="caption" sx={{ color: '#4caf50', display: 'block' }}>
-                    🟢 Bônus: +{acaoBonusVariavelLista.reduce((soma, b) => soma + b.valor, 0)}
+                    🟢 Buff: +{acaoBonusVariavelLista.reduce((soma, b) => soma + b.valor, 0)}d10
                   </Typography>
                 )}
                 {acaoValorDificuldade && (

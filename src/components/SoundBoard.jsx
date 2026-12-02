@@ -35,8 +35,8 @@ const normalizarUrl = (url) => (url || "").trim().replace(/\/+$/, "").toLowerCas
 
 // 🟢 COMPONENTE DE TRACK MEMOIZADO
 const TrackItem = memo(({ 
-  track, isPlaying, isMaster, volumes, 
-  onPlay, onStop, onVolumeChange, onEdit, onDelete 
+  track, isPlaying, isMaster, volumes, category, trackIndex,
+  onPlay, onStop, onVolumeChange, onEdit, onDelete
 }) => {
   const trackVolume = volumes[track.url] ?? 80;
   
@@ -48,7 +48,7 @@ const TrackItem = memo(({
             <StopIcon fontSize="small" />
           </IconButton>
         ) : (
-          <IconButton color="primary" onClick={() => onPlay(track.url, track.name)} size="small">
+          <IconButton color="primary" onClick={() => onPlay(track.url, category, trackIndex)} size="small">
             <PlayArrowIcon fontSize="small" />
           </IconButton>
         )}
@@ -123,6 +123,8 @@ const TrackList = memo(({ title, tracks, category, isMaster, playingTracks, volu
             track={t}
             isPlaying={isPlaying}
             isMaster={isMaster}
+            category={category}
+            trackIndex={i}
             volumes={volumes}
             onPlay={onPlay}
             onStop={onStop}
@@ -167,14 +169,36 @@ export default function SoundBoard({ isMaster }) {
   }, []);
 
   // 🟢 CALLBACKS MEMOIZADOS
-  const handlePlay = useCallback((url, name) => {
+  // O nome original fica visível somente na biblioteca do Mestre.
+  // O estado compartilhado com os jogadores recebe apenas categoria + número.
+  const handlePlay = useCallback((url, category, index) => {
+    const prefixo =
+      category === "ambiance" ? "Ambiente" :
+      category === "others" ? "Outros" : "Música";
+    const nomePublico = `${prefixo} ${Number(index) + 1}`;
+
     unlockAudio();
-    playMusic(url, name);
+    playMusic(url, nomePublico);
   }, [unlockAudio, playMusic]);
 
   const handleStop = useCallback((url) => {
     pauseMusic(url);
   }, [pauseMusic]);
+
+  // Ao fechar/navegar para fora da página do Mestre, solicita a parada
+  // global para que os jogadores também encerrem as faixas em reprodução.
+  useEffect(() => {
+    if (!isMaster) return;
+
+    const stopTracksWhenMasterLeaves = () => {
+      stopAllMusic();
+    };
+
+    window.addEventListener("pagehide", stopTracksWhenMasterLeaves);
+    return () => {
+      window.removeEventListener("pagehide", stopTracksWhenMasterLeaves);
+    };
+  }, [isMaster, stopAllMusic]);
 
   const handleVolumeChange = useCallback((url, newVolume) => {
     setVolumes(prev => ({ ...prev, [url]: newVolume }));
@@ -331,13 +355,52 @@ export default function SoundBoard({ isMaster }) {
     return [];
   }, [playingTracks]);
 
+  // Para os jogadores, nunca usamos o nome real da faixa.
+  // A identificação é calculada pela categoria e posição na biblioteca.
+  const activeTrackLabels = useMemo(() => {
+    const catalogo = [
+      ...musicTracks.map((track, index) => ({
+        url: normalizarUrl(track.url),
+        label: `Música ${index + 1}`,
+      })),
+      ...ambianceTracks.map((track, index) => ({
+        url: normalizarUrl(track.url),
+        label: `Ambiente ${index + 1}`,
+      })),
+      ...othersTracks.map((track, index) => ({
+        url: normalizarUrl(track.url),
+        label: `Outros ${index + 1}`,
+      })),
+    ];
+
+    return playingTracksMemo.map((url) => {
+      const encontrada = catalogo.find((track) => track.url === normalizarUrl(url));
+      return encontrada || { url, label: "Áudio" };
+    });
+  }, [musicTracks, ambianceTracks, othersTracks, playingTracksMemo]);
+
   if (!isMaster) {
     return (
       <Paper sx={{ p: 2, mt: 2, height: "50vh", overflowY: "auto", WebkitOverflowScrolling: 'touch' }}>
         <Typography variant="h6" sx={{ mb: 1 }}>🎵 Trilha Sonora</Typography>
-        <Typography variant="body2" color="text.secondary">
-          Aguardando o mestre tocar as músicas...
-        </Typography>
+        {activeTrackLabels.length > 0 ? (
+          <List dense>
+            {activeTrackLabels.map((track) => (
+              <ListItem key={track.url} sx={{ py: 0.25 }}>
+                <ListItemText
+                  primary={track.label}
+                  primaryTypographyProps={{
+                    sx: { color: "#4CAF50", fontWeight: 600, fontSize: "0.85rem" }
+                  }}
+                />
+              </ListItem>
+            ))}
+          </List>
+        ) : (
+          <Typography variant="body2" color="text.secondary">
+            Aguardando o mestre tocar as músicas...
+          </Typography>
+        )}
       </Paper>
     );
   }
