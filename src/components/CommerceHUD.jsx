@@ -13,6 +13,10 @@ import DeleteIcon from "@mui/icons-material/Delete";
 import EditIcon from "@mui/icons-material/Edit";
 import AddIcon from "@mui/icons-material/Add";
 import ShoppingCartIcon from "@mui/icons-material/ShoppingCart";
+import PhotoLibraryIcon from "@mui/icons-material/PhotoLibrary";
+import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import ZoomInIcon from "@mui/icons-material/ZoomIn";
 import SearchIcon from "@mui/icons-material/Search";
 import { db } from "../firebaseConfig";
 import { collection, doc, getDocs, setDoc, deleteDoc, onSnapshot, updateDoc } from "firebase/firestore";
@@ -225,6 +229,31 @@ function LightboxImage({ src, zoom, setZoom }) {
   );
 }
 
+const CommerceSearchField = React.memo(function CommerceSearchField({ onSearch }) {
+  const [value, setValue] = useState("");
+  const timerRef = useRef(null);
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+  return (
+    <TextField
+      size="small"
+      placeholder="🔍 Pesquisar países, cidades, lojas ou itens..."
+      value={value}
+      onChange={(e) => {
+        const next = e.target.value;
+        setValue(next);
+        if (timerRef.current) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => onSearch(next), 450);
+      }}
+      fullWidth
+      InputProps={{
+        startAdornment: <InputAdornment position="start"><SearchIcon sx={{ color: '#94a3b8' }} /></InputAdornment>,
+        style: { color: '#fff', fontSize: '0.8rem' },
+      }}
+      sx={{ mb: 1, '& .MuiOutlinedInput-root': { '& fieldset': { borderColor: '#334155' }, '&:hover fieldset': { borderColor: '#475569' } } }}
+    />
+  );
+});
+
 function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, currentUserEmail = null }) {
 
   const [paises, setPaises] = useState([]);
@@ -241,6 +270,16 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
   const [editandoLoja, setEditandoLoja] = useState(null);
   const [lojaBaseId, setLojaBaseId] = useState("");
   const [itemBaseId, setItemBaseId] = useState("");
+  const [catalogoLojasCopia, setCatalogoLojasCopia] = useState([]);
+  const [catalogoItensCopia, setCatalogoItensCopia] = useState([]);
+  const [buscaLojaCopia, setBuscaLojaCopia] = useState("");
+  const [buscaItemCopia, setBuscaItemCopia] = useState("");
+  const [carregandoCatalogoCopia, setCarregandoCatalogoCopia] = useState(false);
+  const [galeriaItemAberta, setGaleriaItemAberta] = useState(null);
+  const [galeriaLojaAberta, setGaleriaLojaAberta] = useState(null);
+  const [indiceGaleriaLoja, setIndiceGaleriaLoja] = useState(0);
+  const [indiceGaleriaItem, setIndiceGaleriaItem] = useState(0);
+  const galeriaPointerStartRef = useRef(null);
   const [editandoItem, setEditandoItem] = useState(null);
   const [novoPaisNome, setNovoPaisNome] = useState("");
   const [novaCidadeNome, setNovaCidadeNome] = useState("");
@@ -380,6 +419,18 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
   useEffect(() => { localStorage.setItem('commerceHUD_posicao', JSON.stringify(posicao)); }, [posicao]);
   useEffect(() => { localStorage.setItem('commerceHUD_tamanho', JSON.stringify(tamanho)); }, [tamanho]);
   useEffect(() => { localStorage.setItem('commerceHUD_minimizado', JSON.stringify(minimizado)); }, [minimizado]);
+  useEffect(() => () => { if (debounceRef.current) clearTimeout(debounceRef.current); }, []);
+
+  useEffect(() => {
+    if (!galeriaItemAberta) return;
+    const onKeyDown = (event) => {
+      if (event.key === "ArrowLeft") setIndiceGaleriaItem(prev => (prev - 1 + galeriaItemAberta.imagens.length) % galeriaItemAberta.imagens.length);
+      if (event.key === "ArrowRight") setIndiceGaleriaItem(prev => (prev + 1) % galeriaItemAberta.imagens.length);
+      if (event.key === "Escape") setGaleriaItemAberta(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [galeriaItemAberta]);
 
   useEffect(() => {
     if (!currentUserEmail) return;
@@ -419,6 +470,45 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
     setPaises(snap.docs.map(d => ({ id: d.id, ...d.data() })));
   }, []);
   useEffect(() => { carregarPaises(); }, [carregarPaises]);
+
+  // Carrega lojas e itens de TODAS as cidades para os seletores de cópia.
+  const carregarCatalogoCompletoCopia = useCallback(async () => {
+    if (catalogoLojasCopia.length && catalogoItensCopia.length) return;
+    setCarregandoCatalogoCopia(true);
+    try {
+      const lojasEncontradas = [];
+      const itensEncontrados = [];
+      const paisesSnap = await getDocs(collection(db, "comercio_paises"));
+      for (const paisDoc of paisesSnap.docs) {
+        const pais = { id: paisDoc.id, ...paisDoc.data() };
+        const cidadesSnap = await getDocs(collection(db, "comercio_paises", pais.id, "cidades"));
+        for (const cidadeDoc of cidadesSnap.docs) {
+          const cidade = { id: cidadeDoc.id, ...cidadeDoc.data() };
+          const lojasSnap = await getDocs(collection(db, "comercio_paises", pais.id, "cidades", cidade.id, "lojas"));
+          for (const lojaDoc of lojasSnap.docs) {
+            const loja = { id: lojaDoc.id, ...lojaDoc.data(), paisId: pais.id, paisNome: pais.nome, cidadeId: cidade.id, cidadeNome: cidade.nome };
+            lojasEncontradas.push(loja);
+            const itensSnap = await getDocs(collection(db, "comercio_paises", pais.id, "cidades", cidade.id, "lojas", loja.id, "itens"));
+            itensSnap.docs.forEach(itemDoc => {
+              itensEncontrados.push({
+                id: itemDoc.id, ...itemDoc.data(),
+                paisId: pais.id, paisNome: pais.nome,
+                cidadeId: cidade.id, cidadeNome: cidade.nome,
+                lojaId: loja.id, lojaNome: loja.nome,
+              });
+            });
+          }
+        }
+      }
+      setCatalogoLojasCopia(lojasEncontradas);
+      setCatalogoItensCopia(itensEncontrados);
+    } catch (err) {
+      console.error("Erro ao carregar catálogo para cópia:", err);
+      alert("Não foi possível carregar todas as lojas e itens para cópia: " + err.message);
+    } finally {
+      setCarregandoCatalogoCopia(false);
+    }
+  }, [catalogoLojasCopia.length, catalogoItensCopia.length]);
 
   // 🟢 CARREGA ÍNDICE DE COMÉRCIO (nome do item → MAIOR valor encontrado)
   const carregarIndiceComercio = useCallback(async () => {
@@ -654,6 +744,7 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
       nome: novaLojaNome.trim(),
       donoNome: editandoLoja?.donoNome || "",
       donoImagem: editandoLoja?.donoImagem || "",
+      donoImagens: editandoLoja?.donoImagens?.length ? editandoLoja.donoImagens : (editandoLoja?.donoImagem ? [editandoLoja.donoImagem] : []),
       donoDescricao: editandoLoja?.donoDescricao || "",
       categoria: editandoLoja?.categoria || "",
       oculta: editandoLoja?.oculta || false,
@@ -662,8 +753,9 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
     
     if (!editandoLoja?.id && lojaBaseId) {
       try {
+        const [paisOrigemId, cidadeOrigemId, lojaOrigemId] = lojaBaseId.split("/");
         const itensOrigemSnap = await getDocs(
-          collection(db, "comercio_paises", selectedPais.id, "cidades", selectedCidade.id, "lojas", lojaBaseId, "itens")
+          collection(db, "comercio_paises", paisOrigemId, "cidades", cidadeOrigemId, "lojas", lojaOrigemId, "itens")
         );
         
         for (const itemDoc of itensOrigemSnap.docs) {
@@ -683,12 +775,16 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
     setEditandoLoja(null);
     setNovaLojaNome("");
     setLojaBaseId("");
+    setCatalogoLojasCopia([]);
+    setCatalogoItensCopia([]);
     carregarLojas(selectedPais.id, selectedCidade.id);
   };
 
   const deletarLoja = async (id) => {
     if (!window.confirm("Deletar esta loja e TODOS os itens?")) return;
     await deleteDoc(doc(db, "comercio_paises", selectedPais.id, "cidades", selectedCidade.id, "lojas", id));
+    setCatalogoLojasCopia([]);
+    setCatalogoItensCopia([]);
     if (selectedLoja?.id === id) setSelectedLoja(null);
     carregarLojas(selectedPais.id, selectedCidade.id);
   };
@@ -710,6 +806,7 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
       estoqueIlimitado: editandoItem.estoqueIlimitado || false,
       estoqueFixo: editandoItem.estoqueFixo || false,
       imagem: editandoItem.imagem || "",
+      imagens: Array.isArray(editandoItem.imagens) ? editandoItem.imagens.filter(Boolean) : (editandoItem.imagem ? [editandoItem.imagem] : []),
       ordem: editandoItem.ordem || itens.length,
       comprasRecentes: editandoItem.comprasRecentes || 0,
       tipoDano: editandoItem.tipoDano || "Nenhum",
@@ -738,6 +835,7 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
     };
     
     await setDoc(doc(db, "comercio_paises", selectedPais.id, "cidades", selectedCidade.id, "lojas", selectedLoja.id, "itens", id), payload);
+    setCatalogoItensCopia([]);
     setEditandoItem(null);
     setTimeout(() => {
       const container = document.querySelector('.MuiDialogContent-root');
@@ -748,17 +846,31 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
   const deletarItem = async (id) => {
     if (!window.confirm("Remover este item?")) return;
     await deleteDoc(doc(db, "comercio_paises", selectedPais.id, "cidades", selectedCidade.id, "lojas", selectedLoja.id, "itens", id));
+    setCatalogoItensCopia([]);
   };
 
   const uploadImagemItem = async () => {
-    const input = document.createElement("input"); input.type = "file"; input.accept = "image/*";
+    const input = document.createElement("input");
+    input.type = "file"; input.accept = "image/*"; input.multiple = true;
     input.onchange = async () => {
-      const file = input.files[0]; if (!file) return;
-      const fd = new FormData(); fd.append("image", file);
-      const res = await fetch(`https://api.imgbb.com/1/upload?key=${IMGBB_API_KEY}`, { method: "POST", body: fd });
-      const data = await res.json();
-      const urlDireta = getImagemDireta(data);
-      if (urlDireta) setEditandoItem(prev => ({ ...prev, imagem: urlDireta }));
+      const arquivos = Array.from(input.files || []);
+      if (!arquivos.length) return;
+      for (const file of arquivos) {
+        const fd = new FormData(); fd.append("image", file);
+        try {
+          const res = await fetch(`https://api.imgbb.com/1/upload?key=${IMGBB_API_KEY}`, { method: "POST", body: fd });
+          const data = await res.json();
+          if (!res.ok || !data?.success) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+          const urlDireta = getImagemDireta(data);
+          if (urlDireta) setEditandoItem(prev => {
+            const imagens = Array.isArray(prev?.imagens) ? prev.imagens : (prev?.imagem ? [prev.imagem] : []);
+            return { ...prev, imagem: prev?.imagem || urlDireta, imagens: [...imagens, urlDireta] };
+          });
+        } catch (err) {
+          console.error("Erro no upload da imagem do item:", err);
+          alert(`Não foi possível enviar ${file.name}: ${err.message}`);
+        }
+      }
     };
     input.click();
   };
@@ -1274,26 +1386,7 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
 
         {!minimizado && (
           <Box sx={{ flex: 1, overflowY: "auto", p: 1.5, display: "flex", flexDirection: "column" }}>
-            <TextField
-              size="small"
-              placeholder="🔍 Pesquisar países, cidades, lojas ou itens..."
-              value={termoBusca}
-              onChange={(e) => {
-                const valor = e.target.value;
-                setTermoBusca(valor);
-                
-                if (debounceRef.current) clearTimeout(debounceRef.current);
-                debounceRef.current = setTimeout(() => {
-                  realizarBusca(valor);
-                }, 300);
-              }}
-              fullWidth
-              InputProps={{
-                startAdornment: <InputAdornment position="start"><SearchIcon sx={{ color: '#94a3b8' }} /></InputAdornment>,
-                style: { color: '#fff', fontSize: '0.8rem' },
-              }}
-              sx={{ mb: 1, '& .MuiOutlinedInput-root': { '& fieldset': { borderColor: '#334155' }, '&:hover fieldset': { borderColor: '#475569' } } }}
-            />
+            <CommerceSearchField onSearch={(valor) => { setTermoBusca(valor); realizarBusca(valor); }} />
             {buscando && (
               <Typography variant="caption" sx={{ color: '#94a3b8', mb: 1, textAlign: 'center' }}>
                 🔍 Buscando...
@@ -1429,7 +1522,7 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
                     <Typography variant="subtitle1" sx={{ mt: 1, mb: 1, color: '#fff' }}>🏪 Lojas de {selectedCidade.nome}</Typography>
                     {isMaster && (
                       <Button variant="contained" startIcon={<AddIcon />} size="small" sx={{ mb: 1, bgcolor: '#2e7d32' }}
-                        onClick={() => { setEditandoLoja({ id: null, nome: "", donoNome: "", donoImagem: "", donoDescricao: "", categoria: "" }); setNovaLojaNome(""); setLojaBaseId(""); }}>
+                        onClick={() => { setEditandoLoja({ id: null, nome: "", donoNome: "", donoImagem: "", donoDescricao: "", categoria: "" }); setNovaLojaNome(""); setLojaBaseId(""); setBuscaLojaCopia(""); carregarCatalogoCompletoCopia(); }}>
                         Nova Loja
                       </Button>
                     )}
@@ -1461,9 +1554,12 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
                           } 
                         }} onClick={() => selecionarLoja(l)}>
                           <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-                            {l.donoImagem ? <img src={normalizarUrlImagem(l.donoImagem)} alt="" loading="lazy" decoding="async" style={{ width: 42, height: 42, borderRadius: "50%", objectFit: "cover", cursor: "pointer", border: "2px solid rgba(168,85,247,0.3)" }}
-                              onClick={(e) => { e.stopPropagation(); setLightboxImage(normalizarUrlImagem(l.donoImagem)); setZoom(1); }} /> :
-                              <Box sx={{ width: 42, height: 42, borderRadius: "50%", bgcolor: "rgba(51, 65, 85, 0.8)", display: "flex", alignItems: "center", justifyContent: "center", border: "2px solid rgba(168,85,247,0.3)" }}>👤</Box>}
+                            <Box sx={{ position: 'relative', width: 48, height: 48, flexShrink: 0 }}>
+                              {l.donoImagem ? <img src={normalizarUrlImagem(l.donoImagem)} alt="" loading="lazy" decoding="async" style={{ width: 48, height: 48, borderRadius: 2, objectFit: "cover", cursor: "zoom-in", border: "2px solid rgba(168,85,247,0.5)" }}
+                                onClick={(e) => { e.stopPropagation(); setLightboxImage(normalizarUrlImagem(l.donoImagem)); setZoom(1); }} /> :
+                                <Box sx={{ width: 48, height: 48, borderRadius: 2, bgcolor: "rgba(51, 65, 85, 0.8)", display: "flex", alignItems: "center", justifyContent: "center", border: "2px solid rgba(168,85,247,0.3)" }}>🏪</Box>}
+                              <IconButton size="small" title="Abrir galeria da loja" onClick={(e) => { e.stopPropagation(); const imgs = l.donoImagens?.length ? l.donoImagens : (l.donoImagem ? [l.donoImagem] : []); if (imgs.length) { setGaleriaLojaAberta({ ...l, imagens: imgs }); setIndiceGaleriaLoja(0); } }} sx={{ position: 'absolute', right: -9, top: -9, width: 23, height: 23, bgcolor: '#7c3aed', color: '#fff', border: '1px solid #c4b5fd', '&:hover': { bgcolor: '#6d28d9' } }}><PhotoLibraryIcon sx={{ fontSize: 14 }} /></IconButton>
+                            </Box>
                             <Box sx={{ flex: 1, minWidth: 0 }}>
                               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.3 }}>
                                 <Typography sx={{ fontWeight: "bold", color: '#fff', fontSize: '0.9rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{l.nome}</Typography>
@@ -1522,7 +1618,7 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
                     <Typography variant="subtitle1" sx={{ mb: 1, color: '#fff' }}>🛒 {selectedLoja.nome} - Itens</Typography>
                     {isMaster && (
                       <Button variant="contained" startIcon={<AddIcon />} size="small" sx={{ mb: 1, bgcolor: '#2e7d32' }}
-                        onClick={() => setEditandoItem({ id: null, nome: "", descricao: "", valor: 0, dado: 1, durabilidade: 100, estoque: 1, imagem: "", tipoDano: "Nenhum", consumivel: "Nenhum", insumivel: "Nenhum", variedades: [] })}>
+                        onClick={() => { setEditandoItem({ id: null, nome: "", descricao: "", valor: 0, dado: 1, durabilidade: 100, estoque: 1, imagem: "", imagens: [], tipoDano: "Nenhum", consumivel: "Nenhum", insumivel: "Nenhum", variedades: [] }); setItemBaseId(""); setBuscaItemCopia(""); carregarCatalogoCompletoCopia(); }}>
                         Adicionar Item
                       </Button>
                     )}
@@ -1562,9 +1658,10 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
                               <Box sx={{ display: "flex", gap: 1.5, alignItems: "flex-start" }}>
                                 <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.5, minWidth: 65 }}>
                                   <Box sx={{ position: 'relative', width: 60, height: 60 }}>
-                                    {item.imagem ? <img src={normalizarUrlImagem(item.imagem)} alt="" loading="lazy" decoding="async" style={{ width: 60, height: 60, borderRadius: 8, objectFit: "cover", cursor: "pointer" }}
-                                      onClick={() => { setLightboxImage(normalizarUrlImagem(item.imagem)); setZoom(1); }} /> :
+                                    {(item.imagem || item.imagens?.[0]) ? <img src={normalizarUrlImagem(item.imagem || item.imagens?.[0])} alt="" loading="lazy" decoding="async" style={{ width: 60, height: 60, borderRadius: 8, objectFit: "cover", cursor: "pointer" }}
+                                      onClick={() => { setLightboxImage(normalizarUrlImagem(item.imagem || item.imagens?.[0])); setZoom(1); }} /> :
                                       <Box sx={{ width: 60, height: 60, borderRadius: 2, bgcolor: "#1e293b", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "1.5rem" }}>📦</Box>}
+                                    {(item.imagens?.length || 0) > 1 && <Tooltip title="Abrir galeria de imagens"><IconButton size="small" onClick={(e) => { e.stopPropagation(); setIndiceGaleriaItem(0); setGaleriaItemAberta({ nome: item.nome, imagens: item.imagens.filter(Boolean) }); }} sx={{ position: 'absolute', top: -7, right: -7, width: 23, height: 23, bgcolor: '#0f172a', color: '#00e0ff', border: '1px solid #00e0ff', '&:hover': { bgcolor: '#164e63' } }}><SearchIcon sx={{ fontSize: 14 }} /></IconButton></Tooltip>}
                                     {(item.estoque || 0) <= 0 && (
                                       <Box sx={{
                                         position: 'absolute',
@@ -1696,7 +1793,7 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
                                           <span style={{ fontSize: '0.9rem' }}>📤</span>
                                         </IconButton>
                                       </Tooltip>
-                                      <IconButton size="small" onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); setEditandoItem({ ...item, escamboItens: getItensEscambo(item) }); }} sx={{ color: '#00e0ff', bgcolor: 'rgba(0,224,255,0.1)', '&:hover': { bgcolor: 'rgba(0,224,255,0.3)' } }}><EditIcon sx={{ fontSize: '0.8rem' }} /></IconButton>
+                                      <IconButton size="small" onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); setEditandoItem({ ...item, imagens: Array.isArray(item.imagens) ? item.imagens : (item.imagem ? [item.imagem] : []), escamboItens: getItensEscambo(item) }); }} sx={{ color: '#00e0ff', bgcolor: 'rgba(0,224,255,0.1)', '&:hover': { bgcolor: 'rgba(0,224,255,0.3)' } }}><EditIcon sx={{ fontSize: '0.8rem' }} /></IconButton>
                                       <IconButton size="small" onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); deletarItem(item.id); }} sx={{ color: '#ef4444', bgcolor: 'rgba(239,68,68,0.1)', '&:hover': { bgcolor: 'rgba(239,68,68,0.3)' } }}><DeleteIcon sx={{ fontSize: '0.8rem' }} /></IconButton>
                                     </Box>
                                   )}
@@ -1788,38 +1885,26 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
             />
 
             {!editandoLoja?.id && (
-              <FormControl fullWidth size="small">
-                <InputLabel sx={{ color: '#94a3b8' }}>📋 Copiar de loja existente</InputLabel>
-                <Select
-                  value={lojaBaseId}
-                  onChange={(e) => {
-                    const lojaOrigem = lojas.find(l => l.id === e.target.value);
-                    if (lojaOrigem) {
-                      setLojaBaseId(e.target.value);
-                      setEditandoLoja(prev => ({
-                        ...prev,
-                        nome: lojaOrigem.nome + " (cópia)",
-                        donoNome: lojaOrigem.donoNome || "",
-                        donoImagem: lojaOrigem.donoImagem || "",
-                        donoDescricao: lojaOrigem.donoDescricao || "",
-                        categoria: lojaOrigem.categoria || "",
-                      }));
-                      setNovaLojaNome(lojaOrigem.nome + " (cópia)");
-                    }
-                  }}
-                  sx={{ color: '#fff' }}
-                  label="Copiar de loja existente"
-                >
-                  <MenuItem value="">
-                    <em style={{ color: '#64748b' }}>Nenhuma (loja vazia)</em>
-                  </MenuItem>
-                  {lojas.filter(l => l.id !== editandoLoja?.id).map(l => (
-                    <MenuItem key={l.id} value={l.id}>
-                      {l.nome} {l.categoria ? `(${l.categoria})` : ""}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
+              <Autocomplete
+                options={catalogoLojasCopia.filter(l => l.id !== editandoLoja?.id && normalizarTexto(`${l.nome} ${l.cidadeNome} ${l.paisNome}`).includes(normalizarTexto(buscaLojaCopia)))}
+                loading={carregandoCatalogoCopia}
+                groupBy={(option) => `${option.cidadeNome || "Cidade desconhecida"} — ${option.paisNome || "País"}`}
+                getOptionLabel={(option) => option.nome || "Loja sem nome"}
+                value={catalogoLojasCopia.find(l => `${l.paisId}/${l.cidadeId}/${l.id}` === lojaBaseId) || null}
+                inputValue={buscaLojaCopia}
+                onInputChange={(_, value) => setBuscaLojaCopia(value)}
+                onChange={(_, lojaOrigem) => {
+                  if (!lojaOrigem) { setLojaBaseId(""); return; }
+                  setLojaBaseId(`${lojaOrigem.paisId}/${lojaOrigem.cidadeId}/${lojaOrigem.id}`);
+                  setEditandoLoja(prev => ({ ...prev, nome: `${lojaOrigem.nome} (cópia)`, donoNome: lojaOrigem.donoNome || "", donoImagem: lojaOrigem.donoImagem || "", donoImagens: lojaOrigem.donoImagens || (lojaOrigem.donoImagem ? [lojaOrigem.donoImagem] : []), donoDescricao: lojaOrigem.donoDescricao || "", categoria: lojaOrigem.categoria || "" }));
+                  setNovaLojaNome(`${lojaOrigem.nome} (cópia)`);
+                }}
+                isOptionEqualToValue={(a, b) => a.paisId === b.paisId && a.cidadeId === b.cidadeId && a.id === b.id}
+                noOptionsText={carregandoCatalogoCopia ? "Carregando lojas..." : "Nenhuma loja encontrada"}
+                renderInput={(params) => <TextField {...params} label="📋 Pesquisar e copiar loja existente" size="small" InputLabelProps={{ sx: { color: '#94a3b8' } }} />}
+                renderOption={(props, option) => <li {...props} key={`${option.paisId}/${option.cidadeId}/${option.id}`}><Box><Typography sx={{ color: '#fff', fontWeight: 700 }}>{option.nome}</Typography><Typography variant="caption" sx={{ color: '#94a3b8' }}>{option.cidadeNome} • {option.paisNome}{option.categoria ? ` • ${option.categoria}` : ""}</Typography></Box></li>}
+                sx={{ '& .MuiInputBase-root': { color: '#fff' }, '& .MuiOutlinedInput-notchedOutline': { borderColor: '#475569' } }}
+              />
             )}
 
             <TextField fullWidth size="small" label="Nome do Dono" value={editandoLoja?.donoNome || ""}
@@ -1829,25 +1914,33 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
               onChange={(e) => setEditandoLoja(prev => ({ ...prev, donoDescricao: e.target.value }))}
               InputProps={{ style: { color: '#fff' } }} InputLabelProps={{ style: { color: '#94a3b8' } }} multiline rows={2} />
             <Button size="small" variant="outlined" component="label" sx={{ color: '#94a3b8', borderColor: '#555' }}>
-              📷 Upload Imagem do Dono
-              <input hidden type="file" accept="image/*" onChange={async (e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                const fd = new FormData(); fd.append("image", file);
+              📷 Adicionar imagens da loja
+              <input hidden type="file" accept="image/*" multiple onChange={async (e) => {
+                const files = Array.from(e.target.files || []);
+                if (!files.length) return;
                 try {
-                  const res = await fetch(`https://api.imgbb.com/1/upload?key=${IMGBB_API_KEY}`, { method: "POST", body: fd });
-                  const data = await res.json();
-                  const urlDireta = getImagemDireta(data);
-                  if (urlDireta) setEditandoLoja(prev => ({ ...prev, donoImagem: urlDireta }));
-                } catch (err) { alert("Erro no upload"); }
+                  const urls = [];
+                  for (const file of files) {
+                    const fd = new FormData(); fd.append("image", file);
+                    const res = await fetch(`https://api.imgbb.com/1/upload?key=${IMGBB_API_KEY}`, { method: "POST", body: fd });
+                    const data = await res.json();
+                    const url = getImagemDireta(data);
+                    if (url) urls.push(url); else throw new Error(data?.error?.message || 'Falha no upload');
+                  }
+                  setEditandoLoja(prev => { const imagens = [...(prev.donoImagens || (prev.donoImagem ? [prev.donoImagem] : [])), ...urls]; return { ...prev, donoImagem: prev.donoImagem || urls[0], donoImagens: imagens }; });
+                } catch (err) { alert("Não foi possível enviar todas as imagens: " + err.message); }
+                e.target.value = '';
               }} />
             </Button>
-            {editandoLoja?.donoImagem && (
-              <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-                <img src={editandoLoja.donoImagem} alt="Preview" style={{ width: 50, height: 50, borderRadius: '50%', objectFit: 'cover' }} />
-                <Button size="small" onClick={() => setEditandoLoja(prev => ({ ...prev, donoImagem: "" }))} sx={{ color: '#ef4444' }}>Remover</Button>
+            {(editandoLoja?.donoImagens?.length || editandoLoja?.donoImagem) ? (
+              <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
+                {(editandoLoja.donoImagens?.length ? editandoLoja.donoImagens : [editandoLoja.donoImagem]).map((url, idx) => <Box key={`${url}-${idx}`} sx={{ position: 'relative' }}>
+                  <img src={normalizarUrlImagem(url)} alt={`Imagem da loja ${idx + 1}`} style={{ width: 58, height: 58, borderRadius: 8, objectFit: 'cover' }} />
+                  <IconButton size="small" onClick={() => setEditandoLoja(prev => { const imgs = (prev.donoImagens?.length ? prev.donoImagens : [prev.donoImagem]).filter((_, i) => i !== idx); return { ...prev, donoImagens: imgs, donoImagem: imgs[0] || '' }; })} sx={{ position: 'absolute', top: -8, right: -8, bgcolor: '#7f1d1d', color: '#fff', width: 22, height: 22 }}><CloseIcon sx={{ fontSize: 13 }} /></IconButton>
+                </Box>)}
+                <Typography variant="caption" sx={{ color: '#94a3b8', width: '100%' }}>A primeira imagem será a imagem principal da loja.</Typography>
               </Box>
-            )}
+            ) : null}
           </Box>
         </DialogContent>
         <DialogActions sx={{ bgcolor: '#1a1a2e', borderTop: '1px solid #334155' }}>
@@ -1867,47 +1960,35 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
               InputProps={{ style: { color: '#fff' } }} InputLabelProps={{ style: { color: '#94a3b8' } }} />
 
             {!editandoItem?.id && (
-              <FormControl fullWidth size="small">
-                <InputLabel sx={{ color: '#94a3b8' }}>📋 Copiar de item existente</InputLabel>
-                <Select
-                  value={itemBaseId}
-                  onChange={(e) => {
-                    const itemOrigem = itens.find(i => i.id === e.target.value);
-                    if (itemOrigem) {
-                      setItemBaseId(e.target.value);
-                      setEditandoItem({
-                        ...editandoItem,
-                        nome: itemOrigem.nome + " (cópia)",
-                        descricao: itemOrigem.descricao || "",
-                        valor: itemOrigem.valor || 0,
-                        dado: itemOrigem.dado || 1,
-                        durabilidade: itemOrigem.durabilidade || 100,
-                        estoque: itemOrigem.estoque || 1,
-                        imagem: itemOrigem.imagem || "",
-                        tipoDano: itemOrigem.tipoDano || "Nenhum",
-                        consumivel: itemOrigem.consumivel || "Nenhum",
-                        consumivelValor: itemOrigem.consumivelValor || 0,
-                        insumivel: itemOrigem.insumivel || "Nenhum",
-                        insumivelValor: itemOrigem.insumivelValor || 0,
-                        variedades: itemOrigem.variedades || [],
-                        semInflacao: itemOrigem.semInflacao || false, // 🟢 Copia a nova flag
-                      });
-                    }
-                  }}
-                  sx={{ color: '#fff' }}
-                  label="Copiar de item existente"
-                >
-                  <MenuItem value="">
-                    <em style={{ color: '#64748b' }}>Nenhum (item vazio)</em>
-                  </MenuItem>
-                  {itens.filter(i => i.id !== editandoItem?.id).map(i => (
-                    <MenuItem key={i.id} value={i.id}>
-                      {i.nome}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
+              <Autocomplete
+                options={catalogoItensCopia.filter(i => normalizarTexto(`${i.nome} ${i.lojaNome} ${i.cidadeNome} ${i.paisNome}`).includes(normalizarTexto(buscaItemCopia)))}
+                loading={carregandoCatalogoCopia}
+                groupBy={(option) => `${option.lojaNome || "Loja desconhecida"} — ${option.cidadeNome || "Cidade"}`}
+                getOptionLabel={(option) => option.nome || "Item sem nome"}
+                value={catalogoItensCopia.find(i => `${i.paisId}/${i.cidadeId}/${i.lojaId}/${i.id}` === itemBaseId) || null}
+                inputValue={buscaItemCopia}
+                onInputChange={(_, value) => setBuscaItemCopia(value)}
+                onChange={(_, itemOrigem) => {
+                  if (!itemOrigem) { setItemBaseId(""); return; }
+                  setItemBaseId(`${itemOrigem.paisId}/${itemOrigem.cidadeId}/${itemOrigem.lojaId}/${itemOrigem.id}`);
+                  setEditandoItem(prev => ({
+                    ...prev,
+                    ...itemOrigem,
+                    id: null,
+                    nome: `${itemOrigem.nome} (cópia)`,
+                    imagem: itemOrigem.imagem || "",
+                    imagens: Array.isArray(itemOrigem.imagens) ? itemOrigem.imagens : (itemOrigem.imagem ? [itemOrigem.imagem] : []),
+                    variedades: Array.isArray(itemOrigem.variedades) ? itemOrigem.variedades : [],
+                  }));
+                }}
+                isOptionEqualToValue={(a, b) => a.paisId === b.paisId && a.cidadeId === b.cidadeId && a.lojaId === b.lojaId && a.id === b.id}
+                noOptionsText={carregandoCatalogoCopia ? "Carregando itens..." : "Nenhum item encontrado"}
+                renderInput={(params) => <TextField {...params} label="📋 Pesquisar e copiar item de qualquer loja" size="small" InputLabelProps={{ sx: { color: '#94a3b8' } }} />}
+                renderOption={(props, option) => <li {...props} key={`${option.paisId}/${option.cidadeId}/${option.lojaId}/${option.id}`}><Box><Typography sx={{ color: '#fff', fontWeight: 700 }}>{option.nome}</Typography><Typography variant="caption" sx={{ color: '#94a3b8' }}>{option.lojaNome} • {option.cidadeNome} • {option.paisNome} • ${Number(option.valor || 0)}</Typography></Box></li>}
+                sx={{ '& .MuiInputBase-root': { color: '#fff' }, '& .MuiOutlinedInput-notchedOutline': { borderColor: '#475569' } }}
+              />
             )}
+
             <TextField fullWidth size="small" label="Descrição" value={editandoItem?.descricao || ""}
               onChange={(e) => setEditandoItem(prev => ({ ...prev, descricao: e.target.value }))}
               InputProps={{ style: { color: '#fff' } }} InputLabelProps={{ style: { color: '#94a3b8' } }} multiline rows={2} />
@@ -2471,12 +2552,17 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
             </Paper>
 
             <Button size="small" variant="outlined" onClick={uploadImagemItem} sx={{ color: '#94a3b8', borderColor: '#555' }}>
-              📷 Upload Imagem
+              📷 Adicionar imagens (múltiplas)
             </Button>
-            {editandoItem?.imagem && (
-              <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-                <img src={editandoItem.imagem} alt="Preview" style={{ width: 50, height: 50, borderRadius: 8, objectFit: 'cover' }} />
-                <Button size="small" onClick={() => setEditandoItem(prev => ({ ...prev, imagem: "" }))} sx={{ color: '#ef4444' }}>Remover</Button>
+            {(editandoItem?.imagens?.length || (editandoItem?.imagem ? 1 : 0)) > 0 && (
+              <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
+                {(editandoItem.imagens?.length ? editandoItem.imagens : [editandoItem.imagem]).map((url, idx) => (
+                  <Box key={`${url}-${idx}`} sx={{ position: 'relative' }}>
+                    <img src={normalizarUrlImagem(url)} alt={`Imagem ${idx + 1}`} style={{ width: 58, height: 58, borderRadius: 8, objectFit: 'cover', border: idx === 0 ? '2px solid #00e0ff' : '1px solid #475569' }} />
+                    <IconButton size="small" onClick={() => setEditandoItem(prev => { const imgs = (prev.imagens?.length ? prev.imagens : [prev.imagem]).filter((_, i) => i !== idx); return { ...prev, imagens: imgs, imagem: imgs[0] || "" }; })} sx={{ position: 'absolute', top: -8, right: -8, bgcolor: '#7f1d1d', color: '#fff', width: 22, height: 22 }}><CloseIcon sx={{ fontSize: 13 }} /></IconButton>
+                  </Box>
+                ))}
+                <Typography variant="caption" sx={{ color: '#94a3b8' }}>A primeira imagem é a principal.</Typography>
               </Box>
             )}
           </Box>
@@ -3024,6 +3110,65 @@ function CommerceHUD({ isMaster = false, visible = false, onClose = () => {}, cu
             Transferir
           </Button>
         </DialogActions>
+      </Dialog>
+
+      {/* GALERIA QUADRADA DA LOJA */}
+      <Dialog open={!!galeriaLojaAberta} onClose={() => setGaleriaLojaAberta(null)} maxWidth="md" fullWidth PaperProps={{ sx: { bgcolor: '#080d18', border: '1px solid #a855f766' } }}>
+        <DialogTitle sx={{ color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid #334155' }}>
+          <Typography sx={{ fontWeight: 900 }}>{galeriaLojaAberta?.nome || 'Galeria da loja'}</Typography>
+          <IconButton onClick={() => setGaleriaLojaAberta(null)} sx={{ color: '#fff' }}><CloseIcon /></IconButton>
+        </DialogTitle>
+        <DialogContent sx={{ bgcolor: '#080d18', py: 4 }}>
+          {galeriaLojaAberta?.imagens?.length > 0 && (() => {
+            const imgs = galeriaLojaAberta.imagens; const total = imgs.length;
+            const anterior = (indiceGaleriaLoja - 1 + total) % total; const proxima = (indiceGaleriaLoja + 1) % total;
+            return <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: { xs: .5, sm: 2 } }}>
+              <IconButton disabled={total < 2} onClick={() => setIndiceGaleriaLoja(anterior)} sx={{ color: '#c084fc' }}><ChevronLeftIcon /></IconButton>
+              <Box onClick={() => { setLightboxImage(normalizarUrlImagem(imgs[anterior])); setZoom(1); }} sx={{ width: { xs: 58, sm: 108 }, aspectRatio: '1/1', opacity: .45, overflow: 'hidden', borderRadius: 2, cursor: 'pointer', flexShrink: 0 }}><img src={normalizarUrlImagem(imgs[anterior])} alt="Anterior" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /></Box>
+              <Box onPointerDown={e => { galeriaPointerStartRef.current = { x: e.clientX }; }} onPointerUp={e => { if (!galeriaPointerStartRef.current) return; const dx = e.clientX - galeriaPointerStartRef.current.x; if (Math.abs(dx) > 45 && total > 1) setIndiceGaleriaLoja(i => dx < 0 ? (i + 1) % total : (i - 1 + total) % total); galeriaPointerStartRef.current = null; }} onClick={() => { setLightboxImage(normalizarUrlImagem(imgs[indiceGaleriaLoja])); setZoom(1); }} sx={{ width: { xs: 190, sm: 300 }, aspectRatio: '1/1', borderRadius: 3, overflow: 'hidden', border: '2px solid #a855f7', boxShadow: '0 0 28px #a855f744', cursor: 'zoom-in', flexShrink: 0, touchAction: 'pan-y' }}><img src={normalizarUrlImagem(imgs[indiceGaleriaLoja])} alt="Imagem principal da loja" draggable={false} style={{ width: '100%', height: '100%', objectFit: 'cover', pointerEvents: 'none', userSelect: 'none' }} /></Box>
+              <Box onClick={() => { setLightboxImage(normalizarUrlImagem(imgs[proxima])); setZoom(1); }} sx={{ width: { xs: 58, sm: 108 }, aspectRatio: '1/1', opacity: .45, overflow: 'hidden', borderRadius: 2, cursor: 'pointer', flexShrink: 0 }}><img src={normalizarUrlImagem(imgs[proxima])} alt="Próxima" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /></Box>
+              <IconButton disabled={total < 2} onClick={() => setIndiceGaleriaLoja(proxima)} sx={{ color: '#c084fc' }}><ChevronRightIcon /></IconButton>
+            </Box>;
+          })()}
+          <Box sx={{ display: 'flex', justifyContent: 'center', gap: 1, mt: 3 }}>{(galeriaLojaAberta?.imagens || []).map((_, idx) => <Box key={idx} onClick={() => setIndiceGaleriaLoja(idx)} sx={{ width: 9, height: 9, borderRadius: '50%', bgcolor: idx === indiceGaleriaLoja ? '#c084fc' : '#475569', cursor: 'pointer' }} />)}</Box>
+          <Box sx={{ display: 'flex', justifyContent: 'center', mt: 2 }}><Button startIcon={<ZoomInIcon />} onClick={() => { const src = galeriaLojaAberta?.imagens?.[indiceGaleriaLoja]; if (src) { setLightboxImage(normalizarUrlImagem(src)); setZoom(1); } }} sx={{ color: '#c4b5fd' }}>Ampliar imagem</Button></Box>
+        </DialogContent>
+      </Dialog>
+
+      {/* GALERIA QUADRADA DO ITEM */}
+      <Dialog open={!!galeriaItemAberta} onClose={() => setGaleriaItemAberta(null)} maxWidth="md" fullWidth PaperProps={{ sx: { bgcolor: '#080d18', border: '1px solid #00e0ff66', overflow: 'visible' } }}>
+        <DialogTitle sx={{ color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid #334155' }}>
+          <Typography sx={{ fontWeight: 900 }}>{galeriaItemAberta?.nome || 'Galeria do item'}</Typography>
+          <IconButton onClick={() => setGaleriaItemAberta(null)} sx={{ color: '#fff' }}><CloseIcon /></IconButton>
+        </DialogTitle>
+        <DialogContent sx={{ bgcolor: '#080d18', py: 4 }}>
+          {galeriaItemAberta?.imagens?.length > 0 && (() => {
+            const imgs = galeriaItemAberta.imagens;
+            const total = imgs.length;
+            const anterior = (indiceGaleriaItem - 1 + total) % total;
+            const proxima = (indiceGaleriaItem + 1) % total;
+            return <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: { xs: 0.5, sm: 2 }, position: 'relative' }}>
+              <IconButton onClick={() => setIndiceGaleriaItem(anterior)} sx={{ color: '#00e0ff' }}>‹</IconButton>
+              <Box onClick={() => { setLightboxImage(normalizarUrlImagem(imgs[anterior])); setZoom(1); }} sx={{ width: { xs: 64, sm: 110 }, aspectRatio: '1/1', opacity: 0.48, overflow: 'hidden', borderRadius: 2, cursor: 'pointer', flexShrink: 0 }}><img src={normalizarUrlImagem(imgs[anterior])} alt="Imagem anterior" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /></Box>
+              <Box
+                onPointerDown={(e) => { galeriaPointerStartRef.current = { x: e.clientX, y: e.clientY }; }}
+                onPointerUp={(e) => {
+                  if (!galeriaPointerStartRef.current) return;
+                  const deltaX = e.clientX - galeriaPointerStartRef.current.x;
+                  if (Math.abs(deltaX) > 45) setIndiceGaleriaItem(prev => deltaX < 0 ? (prev + 1) % total : (prev - 1 + total) % total);
+                  galeriaPointerStartRef.current = null;
+                }}
+                onPointerCancel={() => { galeriaPointerStartRef.current = null; }}
+                onClick={() => { setLightboxImage(normalizarUrlImagem(imgs[indiceGaleriaItem])); setZoom(1); }}
+                sx={{ width: { xs: 190, sm: 300 }, aspectRatio: '1/1', borderRadius: 3, overflow: 'hidden', border: '2px solid #00e0ff', boxShadow: '0 0 28px #00e0ff44', flexShrink: 0, cursor: 'grab', touchAction: 'pan-y' }}>
+                <img src={normalizarUrlImagem(imgs[indiceGaleriaItem])} alt="Imagem principal" draggable={false} style={{ width: '100%', height: '100%', objectFit: 'cover', pointerEvents: 'none', userSelect: 'none' }} />
+              </Box>
+              <Box onClick={() => { setLightboxImage(normalizarUrlImagem(imgs[proxima])); setZoom(1); }} sx={{ width: { xs: 64, sm: 110 }, aspectRatio: '1/1', opacity: 0.48, overflow: 'hidden', borderRadius: 2, cursor: 'pointer', flexShrink: 0 }}><img src={normalizarUrlImagem(imgs[proxima])} alt="Próxima imagem" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /></Box>
+              <IconButton onClick={() => setIndiceGaleriaItem(proxima)} sx={{ color: '#00e0ff' }}>›</IconButton>
+            </Box>;
+          })()}
+          <Box sx={{ display: 'flex', justifyContent: 'center', gap: 1, mt: 3 }}>{(galeriaItemAberta?.imagens || []).map((_, idx) => <Box key={idx} onClick={() => setIndiceGaleriaItem(idx)} sx={{ width: 9, height: 9, borderRadius: '50%', bgcolor: idx === indiceGaleriaItem ? '#00e0ff' : '#475569', cursor: 'pointer', boxShadow: idx === indiceGaleriaItem ? '0 0 10px #00e0ff' : 'none' }} />)}</Box>
+        </DialogContent>
       </Dialog>
 
       {/* LIGHTBOX */}

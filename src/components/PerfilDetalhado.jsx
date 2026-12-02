@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
 import {
-  Box, Paper, Typography, IconButton, Button, Chip, Divider,
+  Box, Paper, Typography, IconButton, Button, Chip, Divider, Collapse,
   Avatar, Dialog, DialogTitle, DialogContent,
   DialogActions, TextField, FormControl, InputLabel, Select,
   MenuItem, List, ListItem, ListItemAvatar, ListItemText,
@@ -11,10 +11,19 @@ import CloseIcon from "@mui/icons-material/Close";
 import EditIcon from "@mui/icons-material/Edit";
 import SaveIcon from "@mui/icons-material/Save";
 import AddIcon from "@mui/icons-material/Add";
+import RemoveIcon from "@mui/icons-material/Remove";
+import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import DeleteIcon from "@mui/icons-material/Delete";
 import PublicIcon from "@mui/icons-material/Public";
 import ImageIcon from "@mui/icons-material/Image";
 import SearchIcon from "@mui/icons-material/Search";
+import CollectionsIcon from "@mui/icons-material/Collections";
+import SendIcon from "@mui/icons-material/Send";
+import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import BoltIcon from "@mui/icons-material/Bolt";
+import MilitaryTechIcon from "@mui/icons-material/MilitaryTech";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { db } from "../firebaseConfig";
@@ -43,20 +52,39 @@ const getTipoInfo = (tipo) => TIPOS_PERFIL.find(t => t.valor === tipo) || { labe
 function LightboxImage({ src, zoom, setZoom }) {
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
-  const [start, setStart] = useState({ x: 0, y: 0 });
+  const dragRef = useRef(null);
 
-  const handleMouseDown = (e) => { e.preventDefault(); setDragging(true); setStart({ x: e.clientX - position.x, y: e.clientY - position.y }); };
   useEffect(() => {
-    const handleMouseMove = (e) => { if (!dragging) return; setPosition({ x: e.clientX - start.x, y: e.clientY - start.y }); };
-    const handleMouseUp = () => setDragging(false);
-    window.addEventListener("mousemove", handleMouseMove);
-    window.addEventListener("mouseup", handleMouseUp);
-    return () => { window.removeEventListener("mousemove", handleMouseMove); window.removeEventListener("mouseup", handleMouseUp); };
-  }, [dragging, start]);
+    setPosition({ x: 0, y: 0 });
+    setDragging(false);
+    dragRef.current = null;
+  }, [src]);
+
+  const handlePointerDown = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragRef.current = { pointerId: e.pointerId, startX: e.clientX - position.x, startY: e.clientY - position.y };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    setDragging(true);
+  };
+  const handlePointerMove = (e) => {
+    if (!dragRef.current || dragRef.current.pointerId !== e.pointerId) return;
+    setPosition({ x: e.clientX - dragRef.current.startX, y: e.clientY - dragRef.current.startY });
+  };
+  const handlePointerUp = (e) => {
+    if (dragRef.current?.pointerId !== e.pointerId) return;
+    dragRef.current = null;
+    setDragging(false);
+  };
+  const alterarZoom = (delta) => setZoom(z => Math.min(Math.max(Number((z + delta).toFixed(2)), 0.5), 5));
+
   return (
-    <img src={src} alt="ampliada" onClick={(e) => e.stopPropagation()} onMouseDown={handleMouseDown}
-      onWheel={(e) => { e.preventDefault(); setZoom((z) => Math.min(Math.max(z + (e.deltaY > 0 ? -0.1 : 0.1), 0.5), 5)); }}
-      style={{ transform: `translate(${position.x}px, ${position.y}px) scale(${zoom})`, transition: dragging ? "none" : "transform 0.2s ease", maxWidth: "90%", maxHeight: "90%", borderRadius: 10, cursor: dragging ? "grabbing" : "grab", userSelect: "none", touchAction: "none" }} />
+    <img src={src} alt="Imagem ampliada" draggable="false"
+      onClick={(e) => e.stopPropagation()}
+      onPointerDown={handlePointerDown} onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp} onPointerCancel={handlePointerUp}
+      onWheel={(e) => { e.preventDefault(); e.stopPropagation(); alterarZoom(e.deltaY > 0 ? -0.15 : 0.15); }}
+      style={{ transform: `translate(${position.x}px, ${position.y}px) scale(${zoom})`, transition: dragging ? "none" : "transform 0.16s ease", maxWidth: "90%", maxHeight: "88%", borderRadius: 10, cursor: dragging ? "grabbing" : "grab", userSelect: "none", touchAction: "none", boxShadow: "0 20px 70px #000" }} />
   );
 }
 // ==================== OCTÓGONO DE AVALIAÇÃO ====================
@@ -314,17 +342,31 @@ function JanelaPerfil({ perfil, onClose, isMaster, todasFichas, xpMap, jogadorPo
   const resizeStartRef = useRef({ x: 0, y: 0, width: 0, height: 0 });
   const [lightboxImage, setLightboxImage] = useState(null);
   const [zoom, setZoom] = useState(1);
+  const [galeriaOpen, setGaleriaOpen] = useState(false);
+  const [galeriaIndex, setGaleriaIndex] = useState(0);
+  const [cartaEditando, setCartaEditando] = useState(null);
+  const [cartaTitulo, setCartaTitulo] = useState("");
+  const [cartaUrl, setCartaUrl] = useState("");
+  const [salvandoCarta, setSalvandoCarta] = useState(false);
+  const dragGaleriaRef = useRef(null);
   const [fichaVinculada, setFichaVinculada] = useState(null);
   const [editandoCampo, setEditandoCampo] = useState(null);
   const [editandoTexto, setEditandoTexto] = useState("");
   const [salvando, setSalvando] = useState(false);
   const [dadosPerfil, setDadosPerfil] = useState(perfil);
   const [modalOpen, setModalOpen] = useState(false);
-  const [novoPerfil, setNovoPerfil] = useState({ nome: "", tipo: "npc_secundario", foto: "", fichaEmail: "", descricao: "", biografiaWiki: "", dataNascimento: "", dataFalecimento: "", status: "vivo", habilidades: [] });
+  const [novoPerfil, setNovoPerfil] = useState({ nome: "", alcunha: "", tipo: "npc_secundario", foto: "", galeria: [], fichaEmail: "", descricao: "", biografiaWiki: "", dataNascimento: "", dataFalecimento: "", status: "vivo", habilidades: [] });
   const textAreaRef = useRef(null);
     const [conquistasDesbloqueadas, setConquistasDesbloqueadas] = useState({});
+  const [conquistasExpandidas, setConquistasExpandidas] = useState(false);
   const [avaliacoesMestre, setAvaliacoesMestre] = useState({});
+  const avaliacoesMestreRef = useRef({});
+  const timerSalvarAvaliacaoRef = useRef(null);
   const [empresasBolsa, setEmpresasBolsa] = useState([]);
+
+  useEffect(() => {
+    avaliacoesMestreRef.current = avaliacoesMestre || {};
+  }, [avaliacoesMestre]);
   // 🟢 CARREGAR CONQUISTAS DO PERSONAGEM VINCULADO
   useEffect(() => {
     if (!perfil.fichaEmail) {
@@ -350,37 +392,162 @@ function JanelaPerfil({ perfil, onClose, isMaster, todasFichas, xpMap, jogadorPo
     });
     return () => unsub();
   }, []);
-  // 🟢 CARREGAR AVALIAÇÕES DO MESTRE
+  // A avaliação fica dentro do próprio documento do perfil.
+  // Isso evita a coleção separada "avaliacoes_mestre", que estava sendo
+  // bloqueada pelas regras atuais do Firestore.
   useEffect(() => {
-    if (!perfil.fichaEmail) {
-      setAvaliacoesMestre({});
-      return;
-    }
-    const ref = doc(db, "avaliacoes_mestre", perfil.fichaEmail);
-    const unsub = onSnapshot(ref, (snap) => {
-      if (snap.exists()) {
-        setAvaliacoesMestre(snap.data().valores || {});
-      } else {
-        setAvaliacoesMestre({});
-      }
-    });
-    return () => unsub();
-  }, [perfil.fichaEmail]);
-  // 🟢 FUNÇÃO PARA SALVAR AVALIAÇÃO DO MESTRE
-  const salvarAvaliacao = async (index, valor) => {
-    if (!isMaster || !perfil.fichaEmail) return;
-    
-    const novosValores = { ...avaliacoesMestre, [index]: valor };
+    const valores = perfil?.avaliacoesMestre && typeof perfil.avaliacoesMestre === "object"
+      ? perfil.avaliacoesMestre
+      : {};
+    avaliacoesMestreRef.current = valores;
+    setAvaliacoesMestre(valores);
+  }, [perfil?.id, perfil?.avaliacoesMestre]);
+
+  const salvarAvaliacao = (index, valor) => {
+    if (!isMaster || !perfil?.id) return;
+
+    const novosValores = { ...avaliacoesMestreRef.current, [index]: valor };
+    avaliacoesMestreRef.current = novosValores;
     setAvaliacoesMestre(novosValores);
-    
-    try {
-      await setDoc(doc(db, "avaliacoes_mestre", perfil.fichaEmail), {
-        valores: novosValores,
-        atualizadoEm: new Date().toISOString(),
-      }, { merge: true });
-    } catch (err) {
-      console.error("Erro ao salvar avaliação:", err);
+
+    if (timerSalvarAvaliacaoRef.current) clearTimeout(timerSalvarAvaliacaoRef.current);
+    timerSalvarAvaliacaoRef.current = setTimeout(async () => {
+      try {
+        await setDoc(doc(db, "perfis", perfil.id), {
+          avaliacoesMestre: novosValores,
+          avaliacaoAtualizadaEm: new Date().toISOString(),
+        }, { merge: true });
+        setDadosPerfil(prev => ({ ...prev, avaliacoesMestre: novosValores }));
+      } catch (err) {
+        console.error("Erro ao salvar avaliação do Mestre no perfil:", err);
+        alert("Não foi possível salvar a avaliação. Verifique as permissões de edição do documento em 'perfis' no Firestore.");
+      } finally {
+        timerSalvarAvaliacaoRef.current = null;
+      }
+    }, 500);
+  };
+
+  useEffect(() => () => {
+    if (timerSalvarAvaliacaoRef.current) {
+      clearTimeout(timerSalvarAvaliacaoRef.current);
+      const valoresPendentes = avaliacoesMestreRef.current;
+      setDoc(doc(db, "perfis", perfil.id), {
+        avaliacoesMestre: valoresPendentes,
+        avaliacaoAtualizadaEm: new Date().toISOString(),
+      }, { merge: true }).catch(err => console.error("Erro ao finalizar salvamento da avaliação:", err));
     }
+  }, [perfil.id]);
+
+  const imagensPerfil = Array.isArray(dadosPerfil.galeria) ? dadosPerfil.galeria : [];
+  const navegarGaleria = (direcao) => {
+    if (!imagensPerfil.length) return;
+    setGaleriaIndex((atual) => (atual + direcao + imagensPerfil.length) % imagensPerfil.length);
+  };
+
+  useEffect(() => {
+    if (!galeriaOpen) return;
+    const handleKeyDown = (e) => {
+      if (e.key === "ArrowLeft") { e.preventDefault(); navegarGaleria(-1); }
+      if (e.key === "ArrowRight") { e.preventDefault(); navegarGaleria(1); }
+      if (e.key === "Escape") setGaleriaOpen(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [galeriaOpen, imagensPerfil.length]);
+
+  const abrirEditorCarta = (carta = null, index = null) => {
+    setCartaEditando(carta ? { ...carta, index } : { index: null });
+    setCartaTitulo(carta?.titulo || "");
+    setCartaUrl(carta?.url || "");
+  };
+
+  const uploadImagemCarta = async (e) => {
+    const input = e.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    if (!file.type?.startsWith("image/")) { alert("Selecione um arquivo de imagem válido."); input.value = ""; return; }
+    if (file.size > 32 * 1024 * 1024) { alert("A imagem ultrapassa o limite de 32 MB do serviço de hospedagem."); input.value = ""; return; }
+
+    setSalvandoCarta(true);
+    try {
+      let resposta = null;
+      let ultimoErro = null;
+      // Uma segunda tentativa cobre falhas temporárias do serviço.
+      for (let tentativa = 0; tentativa < 2; tentativa++) {
+        try {
+          const fd = new FormData();
+          fd.append("image", file);
+          const res = await fetch(`https://api.imgbb.com/1/upload?key=${IMGBB_API_KEY}`, { method: "POST", body: fd });
+          const texto = await res.text();
+          let data = {};
+          try { data = texto ? JSON.parse(texto) : {}; } catch {}
+          if (!res.ok) throw new Error(`ImgBB HTTP ${res.status}: ${data?.error?.message || texto.slice(0, 180)}`);
+          if (!data?.success) throw new Error(data?.error?.message || "O ImgBB recusou o envio.");
+          resposta = data;
+          break;
+        } catch (err) {
+          ultimoErro = err;
+          if (tentativa === 0) await new Promise(resolve => setTimeout(resolve, 700));
+        }
+      }
+      const url = resposta?.data?.display_url || resposta?.data?.image?.url || resposta?.data?.url;
+      if (!url) throw (ultimoErro || new Error("O serviço não retornou o endereço da imagem."));
+      setCartaUrl(url);
+    } catch (err) {
+      console.error("Erro ao enviar imagem da carta:", err);
+      alert(`Não foi possível hospedar a imagem. ${err?.message || "Tente novamente ou cole um link direto da imagem no campo abaixo."}`);
+    } finally {
+      setSalvandoCarta(false);
+      input.value = "";
+    }
+  };
+
+  const salvarCartaGaleria = async () => {
+    if (!cartaUrl) return alert("Escolha uma imagem para a carta.");
+    const lista = [...imagensPerfil];
+    const carta = { id: cartaEditando?.id || String(Date.now()), url: cartaUrl, titulo: cartaTitulo.trim() };
+    if (cartaEditando?.index === null || cartaEditando?.index === undefined) lista.push(carta);
+    else lista[cartaEditando.index] = carta;
+    try {
+      setSalvandoCarta(true);
+      await setDoc(doc(db, "perfis", dadosPerfil.id), { galeria: lista }, { merge: true });
+      setDadosPerfil(prev => ({ ...prev, galeria: lista }));
+      setGaleriaIndex(cartaEditando?.index ?? lista.length - 1);
+      setCartaEditando(null);
+    } catch (err) {
+      console.error("Erro ao salvar carta:", err);
+      alert("Não foi possível salvar a carta.");
+    } finally { setSalvandoCarta(false); }
+  };
+
+  const excluirCartaGaleria = async (index) => {
+    if (!isMaster || !window.confirm("Excluir esta imagem da galeria?")) return;
+    const lista = imagensPerfil.filter((_, i) => i !== index);
+    try {
+      await setDoc(doc(db, "perfis", dadosPerfil.id), { galeria: lista }, { merge: true });
+      setDadosPerfil(prev => ({ ...prev, galeria: lista }));
+      setGaleriaIndex(Math.max(0, Math.min(galeriaIndex, lista.length - 1)));
+    } catch (err) { console.error("Erro ao excluir carta:", err); alert("Não foi possível excluir a carta."); }
+  };
+
+  const enviarCartaAoChat = (carta) => {
+    if (!carta?.url) return;
+    let recebeuResposta = false;
+    const evento = new CustomEvent("reqviem:enviar-imagem-chat", {
+      detail: {
+        url: carta.url,
+        titulo: carta.titulo || "",
+        onResult: (resultado) => {
+          recebeuResposta = true;
+          if (resultado?.ok) alert("Imagem enviada ao chat!");
+          else alert(resultado?.message || "Não foi possível enviar a imagem ao chat.");
+        },
+      },
+    });
+    window.dispatchEvent(evento);
+    window.setTimeout(() => {
+      if (!recebeuResposta) alert("O chat não respondeu ao envio. Verifique se o componente Chat está aberto.");
+    }, 10000);
   };
 
   const calcularIdade = (dataNasc, dataFalec) => {
@@ -536,6 +703,7 @@ function JanelaPerfil({ perfil, onClose, isMaster, todasFichas, xpMap, jogadorPo
           </Avatar>
           <Typography variant="subtitle2" sx={{ fontWeight: "bold", color: auraCor }}>
             {minimizado ? dadosPerfil.nome : `📖 ${dadosPerfil.nome}`}
+            {dadosPerfil.alcunha && <Typography component="span" sx={{ ml: 0.8, fontFamily: "Georgia, serif", fontStyle: "italic", color: "#f0c674", fontSize: "0.82rem", textShadow: "0 0 8px rgba(240,198,116,.45)" }}>「{dadosPerfil.alcunha}」</Typography>}
           </Typography>
           {isMorto && <Chip label="💀" size="small" sx={{ height: 18, bgcolor: "#5e1b1b", color: "#ef4444", fontSize: "0.6rem" }} />}
         </Box>
@@ -560,9 +728,19 @@ function JanelaPerfil({ perfil, onClose, isMaster, todasFichas, xpMap, jogadorPo
                 <Typography sx={{ fontSize: "3rem", opacity: 0.5 }}>👤</Typography>
               )}
             </Box>
+            {(imagensPerfil.length > 0 || isMaster) && (
+              <Tooltip title={imagensPerfil.length ? `Ver galeria (${imagensPerfil.length} imagens)` : "Adicionar imagens à galeria"}>
+                <IconButton onClick={() => { setGaleriaIndex(0); setGaleriaOpen(true); }} sx={{ alignSelf: "flex-start", ml: -1.5, mt: 0.5, bgcolor: "#172554", color: "#7dd3fc", border: "1px solid #38bdf8", boxShadow: "0 0 12px #0ea5e955", "&:hover": { bgcolor: "#1e3a8a" } }}>
+                  <CollectionsIcon />
+                </IconButton>
+              </Tooltip>
+            )}
             <Box sx={{ flex: 1 }}>
               <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-                <Typography variant="h6" sx={{ fontWeight: "bold", color: auraCor }}>{dadosPerfil.nome}</Typography>
+                <Box sx={{ display: "flex", alignItems: "baseline", gap: 1, flexWrap: "wrap" }}>
+                  <Typography variant="h6" sx={{ fontWeight: "bold", color: auraCor }}>{dadosPerfil.nome}</Typography>
+                  {(dadosPerfil.alcunha || dadosPerfil.titulo) && <Typography sx={{ fontFamily: "Georgia, serif", fontStyle: "italic", fontWeight: 700, letterSpacing: 0.5, color: "#f0c674", textShadow: "0 0 10px #f0c67455" }}>「{dadosPerfil.alcunha || dadosPerfil.titulo}」</Typography>}
+                </Box>
                 {isMaster && (
                   <IconButton size="small" onClick={() => {
                     setNovoPerfil({ ...dadosPerfil });
@@ -642,30 +820,55 @@ function JanelaPerfil({ perfil, onClose, isMaster, todasFichas, xpMap, jogadorPo
 
           <Divider sx={{ borderColor: `${auraCor}22`, mb: 2 }} />
 
-          {/* FICHA RESUMIDA (SE VINCULADA) */}
+          {/* FICHA RESUMIDA - VISUAL DE FICHA */}
           {fichaVinculada && (
-            <Box sx={{ mb: 2, p: 1.5, bgcolor: "#1a1a2e", borderRadius: 1, border: `1px solid ${auraCor}44` }}>
-              <Typography variant="subtitle2" sx={{ color: auraCor, mb: 1 }}>📊 Ficha Resumida</Typography>
-              <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap" }}>
-                <Typography variant="caption" sx={{ color: "#ff4d4f" }}>❤️ PV: {fichaVinculada.pontosVida || 0}</Typography>
-                <Typography variant="caption" sx={{ color: "#facc15" }}>⚡ PE: {fichaVinculada.pontosEnergia || 0}</Typography>
-                <Typography variant="caption" sx={{ color: "#94a3b8" }}>🛡️ Arm: {fichaVinculada.armadura || 0}</Typography>
+            <Paper elevation={0} sx={{ mb: 2.5, p: 2, borderRadius: 2.5, bgcolor: "#0b1424", border: `1px solid ${auraCor}66`, boxShadow: `inset 0 0 22px ${auraCor}0c` }}>
+              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, mb: 1.5, flexWrap: "wrap" }}>
+                <Box>
+                  <Typography sx={{ color: auraCor, fontWeight: 900, letterSpacing: 1.1, fontSize: "0.9rem" }}>▰ REGISTRO DE PERSONAGEM</Typography>
+                  <Typography variant="caption" sx={{ color: "#64748b" }}>Resumo dos atributos e recursos da ficha vinculada</Typography>
+                </Box>
+                {fichaVinculada.tipoAura && <Chip size="small" label={`✦ ${fichaVinculada.tipoAura}`} sx={{ color: auraCor, bgcolor: `${auraCor}18`, border: `1px solid ${auraCor}66`, fontWeight: 800 }} />}
               </Box>
-              {fichaVinculada.atributos && (
-                <Box sx={{ mt: 1, display: "flex", gap: 1, flexWrap: "wrap" }}>
-                  {Object.entries(fichaVinculada.atributos).filter(([_, v]) => v > 0).map(([k, v]) => (
-                    <Chip key={k} label={`${k.charAt(0).toUpperCase() + k.slice(1)}: ${v}`} size="small" sx={{ bgcolor: "#1e3a5f", color: "#fff", fontSize: "0.6rem", height: 18 }} />
-                  ))}
+              <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 1, mb: 1.5 }}>
+                {[
+                  { label: "PONTOS DE VIDA", valor: fichaVinculada.pontosVida ?? 0, icon: "♥", cor: "#fb7185" },
+                  { label: "ENERGIA", valor: fichaVinculada.pontosEnergia ?? 0, icon: "ϟ", cor: "#38bdf8" },
+                  { label: "ARMADURA", valor: fichaVinculada.armadura ?? 0, icon: "⬡", cor: "#cbd5e1" },
+                ].map(item => (
+                  <Box key={item.label} sx={{ p: 1.2, borderRadius: 1.5, bgcolor: "#111e32", border: `1px solid ${item.cor}55`, minWidth: 0 }}>
+                    <Typography sx={{ color: item.cor, fontSize: "0.62rem", fontWeight: 900, letterSpacing: .7 }}>{item.icon} {item.label}</Typography>
+                    <Typography sx={{ color: "#f8fafc", fontSize: "1.35rem", fontWeight: 900, lineHeight: 1.3, fontFamily: "monospace" }}>{item.valor}</Typography>
+                  </Box>
+                ))}
+              </Box>
+              {fichaVinculada.atributos && Object.keys(fichaVinculada.atributos).length > 0 && (
+                <Box sx={{ mb: 1.5 }}>
+                  <Typography sx={{ color: "#cbd5e1", fontSize: "0.7rem", fontWeight: 900, letterSpacing: 1, mb: .8 }}>ATRIBUTOS</Typography>
+                  <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(105px, 1fr))", gap: .7 }}>
+                    {Object.entries(fichaVinculada.atributos).map(([nome, valor]) => (
+                      <Box key={nome} sx={{ px: 1, py: .75, borderRadius: 1, bgcolor: "#17243a", borderLeft: `3px solid ${auraCor}` }}>
+                        <Typography sx={{ color: "#94a3b8", fontSize: "0.62rem", textTransform: "uppercase" }}>{nome}</Typography>
+                        <Typography sx={{ color: "#fff", fontWeight: 900, fontSize: "1rem" }}>{valor ?? 0}</Typography>
+                      </Box>
+                    ))}
+                  </Box>
                 </Box>
               )}
-              {fichaVinculada.pericias && (
-                <Box sx={{ mt: 1, display: "flex", gap: 1, flexWrap: "wrap" }}>
-                  {Object.entries(fichaVinculada.pericias).filter(([_, v]) => v >= 3).map(([k, v]) => (
-                    <Chip key={k} label={`${k}: ${v}`} size="small" sx={{ bgcolor: "#1e3a5f", color: "#00e0ff", fontSize: "0.6rem", height: 18 }} />
-                  ))}
+              {fichaVinculada.pericias && Object.keys(fichaVinculada.pericias).length > 0 && (
+                <Box>
+                  <Typography sx={{ color: "#cbd5e1", fontSize: "0.7rem", fontWeight: 900, letterSpacing: 1, mb: .8 }}>PERÍCIAS</Typography>
+                  <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(135px, 1fr))", gap: .7 }}>
+                    {Object.entries(fichaVinculada.pericias).filter(([_, valor]) => Number(valor) > 0).map(([nome, valor]) => (
+                      <Box key={nome} sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, px: 1, py: .7, borderRadius: 1, bgcolor: "#101c2e", border: "1px solid #334155" }}>
+                        <Typography sx={{ color: "#cbd5e1", fontSize: "0.72rem" }}>{nome}</Typography>
+                        <Chip size="small" label={valor} sx={{ height: 21, minWidth: 28, color: "#7dd3fc", bgcolor: "#0c4a6e55", fontWeight: 900 }} />
+                      </Box>
+                    ))}
+                  </Box>
                 </Box>
               )}
-            </Box>
+            </Paper>
           )}
 
           {/* PATRIMÔNIO */}
@@ -730,63 +933,60 @@ function JanelaPerfil({ perfil, onClose, isMaster, todasFichas, xpMap, jogadorPo
             </Box>
           )}
 
-          {/* HABILIDADES */}
-          <Box sx={{ mb: 2 }}>
-            <Typography variant="subtitle2" sx={{ color: auraCor, fontWeight: "bold", mb: 1 }}>⚡ Habilidades</Typography>
-            {fichaVinculada?.habilidades && fichaVinculada.habilidades.length > 0 ? (
-              <Box sx={{ display: "flex", gap: 0.5, flexWrap: "wrap" }}>
-                {fichaVinculada.habilidades.map((h, i) => (
-                  <Chip key={i} label={`${h.nome || 'Habilidade'} (${h.dado || 1}d10)`} size="small" sx={{ bgcolor: `${auraCor}22`, color: auraCor, border: `1px solid ${auraCor}44` }} />
-                ))}
-              </Box>
-            ) : dadosPerfil.habilidades && dadosPerfil.habilidades.length > 0 ? (
-              <Box sx={{ display: "flex", gap: 0.5, flexWrap: "wrap" }}>
-                {dadosPerfil.habilidades.map((h, i) => (
-                  <Chip key={i} label={typeof h === 'string' ? h : h.nome} size="small" sx={{ bgcolor: `${auraCor}22`, color: auraCor }} />
-                ))}
-              </Box>
-            ) : (
-              <Typography variant="caption" sx={{ color: "#64748b" }}>Nenhuma habilidade registrada.</Typography>
-            )}
+          {/* HABILIDADES DETALHADAS */}
+          <Box sx={{ mb: 2.5 }}>
+            <Typography variant="subtitle2" sx={{ color: auraCor, fontWeight: 900, letterSpacing: 1, mb: 1 }}>⚡ HABILIDADES DO PERSONAGEM</Typography>
+            {(() => {
+              const listaHabilidades = (fichaVinculada?.habilidades?.length ? fichaVinculada.habilidades : dadosPerfil.habilidades) || [];
+              if (!listaHabilidades.length) return <Typography variant="caption" sx={{ color: "#64748b" }}>Nenhuma habilidade registrada.</Typography>;
+              return <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(245px, 1fr))", gap: 1 }}>
+                {listaHabilidades.map((habilidade, i) => {
+                  const h = typeof habilidade === "string" ? { nome: habilidade } : (habilidade || {});
+                  const condicoes = Array.isArray(h.condicoes) ? h.condicoes : [];
+                  return (
+                    <Paper key={`${h.nome || "habilidade"}-${i}`} elevation={0} sx={{ display: "flex", gap: 1.2, p: 1.2, bgcolor: "#101b2d", border: `1px solid ${auraCor}55`, borderRadius: 2, minWidth: 0 }}>
+                      <Avatar src={h.imagem || undefined} variant="rounded" sx={{ width: 62, height: 62, flexShrink: 0, bgcolor: `${auraCor}20`, color: auraCor, border: `1px solid ${auraCor}88` }}>
+                        {!h.imagem && <BoltIcon sx={{ fontSize: 32 }} />}
+                      </Avatar>
+                      <Box sx={{ minWidth: 0, flex: 1 }}>
+                        <Typography sx={{ color: "#f8fafc", fontWeight: 900, lineHeight: 1.2, overflowWrap: "anywhere" }}>{h.nome || `Habilidade ${i + 1}`}</Typography>
+                        <Box sx={{ display: "flex", gap: .5, flexWrap: "wrap", mt: .6 }}>
+                          {h.dado != null && <Chip size="small" label={`${h.dado}d10`} sx={{ height: 20, bgcolor: `${auraCor}22`, color: auraCor, fontWeight: 800 }} />}
+                          {h.tipoDano && <Chip size="small" label={h.tipoDano} sx={{ height: 20, bgcolor: "#7c2d1233", color: "#fdba74" }} />}
+                          {h.custoPE != null && <Chip size="small" label={`${h.custoPE} PE`} sx={{ height: 20, bgcolor: "#0c4a6e66", color: "#7dd3fc" }} />}
+                        </Box>
+                        {h.descricao && <Typography sx={{ mt: .8, color: "#cbd5e1", fontSize: ".75rem", lineHeight: 1.45, whiteSpace: "pre-wrap" }}>{h.descricao}</Typography>}
+                        {condicoes.length > 0 && <Box sx={{ mt: .7 }}><Typography sx={{ color: "#fbbf24", fontSize: ".64rem", fontWeight: 900 }}>CONDIÇÕES</Typography>{condicoes.map((cond, ci) => <Typography key={ci} sx={{ color: "#94a3b8", fontSize: ".68rem" }}>• {typeof cond === "string" ? cond : (cond.nome || cond.descricao || `Condição ${ci + 1}`)}</Typography>)}</Box>}
+                      </Box>
+                    </Paper>
+                  );
+                })}
+              </Box>;
+            })()}
           </Box>
-          {/* 🟢 CONQUISTAS DO PERSONAGEM */}
+
+          {/* CONQUISTAS RECOLHÍVEIS */}
           {perfil.fichaEmail && (
             <Box sx={{ mb: 2 }}>
-              <Typography variant="subtitle2" sx={{ color: "#ffd700", fontWeight: "bold", mb: 1 }}>
-                🏆 Conquistas ({Object.keys(conquistasDesbloqueadas).length}/{CONQUISTAS?.length || 0})
-              </Typography>
-              {CONQUISTAS && CONQUISTAS.length > 0 ? (
-                <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
-                  {CONQUISTAS.map(conquista => {
+              <Button fullWidth onClick={() => setConquistasExpandidas(v => !v)} endIcon={<ExpandMoreIcon sx={{ transform: conquistasExpandidas ? "rotate(180deg)" : "none", transition: "transform .2s" }} />} startIcon={<MilitaryTechIcon />} sx={{ justifyContent: "space-between", color: "#ffd700", bgcolor: "#ffd70012", border: "1px solid #ffd70055", fontWeight: 900, py: 1 }}>
+                CONQUISTAS ({Object.keys(conquistasDesbloqueadas).filter(id => conquistasDesbloqueadas[id]).length}/{CONQUISTAS?.length || 0})
+              </Button>
+              <Collapse in={conquistasExpandidas} timeout="auto" unmountOnExit>
+                <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, pt: 1.2 }}>
+                  {CONQUISTAS?.length ? CONQUISTAS.map(conquista => {
                     const desbloqueada = !!conquistasDesbloqueadas[conquista.id];
                     const raridade = RARIDADES?.[conquista.raridade] || { cor: "#94a3b8" };
                     return (
                       <Tooltip key={conquista.id} title={`${conquista.nome}: ${conquista.desc}`} arrow>
-                        <Paper sx={{ 
-                          p: 1, 
-                          bgcolor: desbloqueada ? '#1a1a2e' : '#0a0a0a', 
-                          border: `1px solid ${desbloqueada ? raridade.cor : '#333'}`,
-                          borderRadius: 1,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 0.5,
-                          opacity: desbloqueada ? 1 : 0.5,
-                          cursor: 'default',
-                        }}>
-                          <Typography sx={{ fontSize: "1.2rem", filter: desbloqueada ? 'none' : 'grayscale(100%)' }}>
-                            {desbloqueada ? conquista.icone : "🔒"}
-                          </Typography>
-                          <Typography variant="caption" sx={{ color: desbloqueada ? '#fff' : '#555', fontSize: '0.6rem', fontWeight: 'bold' }}>
-                            {conquista.nome}
-                          </Typography>
+                        <Paper sx={{ p: 1, bgcolor: desbloqueada ? "#1a1a2e" : "#0a0a0a", border: `1px solid ${desbloqueada ? raridade.cor : "#333"}`, borderRadius: 1.5, display: "flex", alignItems: "center", gap: .7, opacity: desbloqueada ? 1 : .45, minWidth: 125 }}>
+                          <Typography sx={{ fontSize: "1.2rem", filter: desbloqueada ? "none" : "grayscale(100%)" }}>{desbloqueada ? conquista.icone : "🔒"}</Typography>
+                          <Typography variant="caption" sx={{ color: desbloqueada ? "#fff" : "#777", fontSize: ".65rem", fontWeight: 800 }}>{conquista.nome}</Typography>
                         </Paper>
                       </Tooltip>
                     );
-                  })}
+                  }) : <Typography variant="caption" sx={{ color: "#64748b" }}>Nenhuma conquista disponível.</Typography>}
                 </Box>
-              ) : (
-                <Typography variant="caption" sx={{ color: "#64748b" }}>Nenhuma conquista disponível.</Typography>
-              )}
+              </Collapse>
             </Box>
           )}
           {/* DESCRIÇÃO */}
@@ -852,6 +1052,8 @@ function JanelaPerfil({ perfil, onClose, isMaster, todasFichas, xpMap, jogadorPo
           <Box sx={{ display: "flex", flexDirection: "column", gap: 2, mt: 1 }}>
             <TextField label="Nome" fullWidth value={novoPerfil.nome} onChange={e => setNovoPerfil(p => ({ ...p, nome: e.target.value }))}
               InputProps={{ style: { color: '#fff' } }} InputLabelProps={{ style: { color: '#94a3b8' } }} />
+            <TextField label="Alcunha / Título (opcional)" placeholder="Ex.: O Lobo de Ferro" fullWidth value={novoPerfil.alcunha || ""} onChange={e => setNovoPerfil(p => ({ ...p, alcunha: e.target.value }))}
+              InputProps={{ style: { color: '#f0c674', fontFamily: 'Georgia, serif', fontStyle: 'italic' } }} InputLabelProps={{ style: { color: '#f0c674' } }} />
             
             <FormControl fullWidth>
               <InputLabel sx={{ color: '#94a3b8' }}>Tipo de Perfil</InputLabel>
@@ -973,11 +1175,95 @@ function JanelaPerfil({ perfil, onClose, isMaster, todasFichas, xpMap, jogadorPo
         </DialogActions>
       </Dialog>
 
-      {/* LIGHTBOX */}
-      {lightboxImage && (
-        <Box onClick={() => setLightboxImage(null)} sx={{ position: "fixed", inset: 0, bgcolor: "rgba(0,0,0,0.92)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 999999 }}>
+      {/* GALERIA DE CARTAS DO PERSONAGEM */}
+      <Dialog open={galeriaOpen} onClose={() => setGaleriaOpen(false)} maxWidth="md" fullWidth
+        PaperProps={{ sx: { bgcolor: "#07111f", color: "#fff", border: `1px solid ${auraCor}88`, backgroundImage: "radial-gradient(circle at 50% 15%, rgba(14,165,233,.15), transparent 55%)", overflow: "hidden" } }}>
+        <DialogTitle sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: "1px solid #ffffff18" }}>
+          <Box><Typography sx={{ fontWeight: 900, letterSpacing: 1 }}>GALERIA DE {dadosPerfil.nome?.toUpperCase()}</Typography><Typography variant="caption" sx={{ color: "#94a3b8" }}>{imagensPerfil.length} carta(s) • use as setas do teclado</Typography></Box>
+          <IconButton onClick={() => setGaleriaOpen(false)} sx={{ color: "#fff" }}><CloseIcon /></IconButton>
+        </DialogTitle>
+        <DialogContent sx={{ minHeight: 490, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", py: 3 }}>
+          {imagensPerfil.length === 0 ? (
+            <Box sx={{ textAlign: "center", py: 8 }}><CollectionsIcon sx={{ fontSize: 58, color: "#64748b" }} /><Typography sx={{ color: "#94a3b8", mt: 1 }}>Nenhuma imagem adicionada à galeria.</Typography></Box>
+          ) : (
+            <>
+              <Box sx={{ position: "relative", width: "100%", height: 390, display: "flex", alignItems: "center", justifyContent: "center", touchAction: "pan-y", userSelect: "none" }}
+                onMouseDown={e => { dragGaleriaRef.current = e.clientX; }}
+                onMouseUp={e => { if (dragGaleriaRef.current === null) return; const delta = e.clientX - dragGaleriaRef.current; if (Math.abs(delta) > 45) navegarGaleria(delta < 0 ? 1 : -1); dragGaleriaRef.current = null; }}
+                onMouseLeave={() => { dragGaleriaRef.current = null; }}
+                onTouchStart={e => { dragGaleriaRef.current = e.touches[0].clientX; }}
+                onTouchEnd={e => { if (dragGaleriaRef.current === null) return; const delta = e.changedTouches[0].clientX - dragGaleriaRef.current; if (Math.abs(delta) > 35) navegarGaleria(delta < 0 ? 1 : -1); dragGaleriaRef.current = null; }}>
+                {imagensPerfil.length > 1 && <IconButton onClick={() => navegarGaleria(-1)} sx={{ position: "absolute", left: { xs: 0, md: 24 }, zIndex: 5, bgcolor: "#0f172acc", color: "#fff", border: "1px solid #38bdf866", "&:hover": { bgcolor: "#164e63" } }}><ChevronLeftIcon /></IconButton>}
+                {[-1, 0, 1].map((offset) => {
+                  if (imagensPerfil.length < 2 && offset !== 0) return null;
+                  if (imagensPerfil.length === 2 && offset === 1) return null;
+                  const idx = (galeriaIndex + offset + imagensPerfil.length) % imagensPerfil.length;
+                  const carta = imagensPerfil[idx];
+                  const ativa = offset === 0;
+                  return <Box key={`${carta.id || idx}-${offset}`} onClick={() => { if (ativa) { setLightboxImage(carta.url); setZoom(1); } else navegarGaleria(offset); }} sx={{ position: "absolute", width: { xs: "62%", sm: 250 }, height: 350, left: "50%", top: "50%", transform: `translate(calc(-50% + ${offset * (window.innerWidth < 600 ? 115 : 190)}px), -50%) scale(${ativa ? 1 : 0.82}) rotate(${offset * (ativa ? 0 : 5)}deg)`, zIndex: ativa ? 3 : 1, opacity: ativa ? 1 : 0.48, filter: ativa ? "none" : "brightness(.55) blur(1px)", transition: "all .35s ease", cursor: ativa ? "zoom-in" : "pointer", borderRadius: 3, overflow: "hidden", border: `1px solid ${ativa ? auraCor : "#64748b"}99`, boxShadow: ativa ? `0 0 28px ${auraCor}44, 0 18px 40px #000a` : "0 10px 25px #0009", bgcolor: "#111827" }}>
+                    <img src={carta.url} alt={carta.titulo || dadosPerfil.nome} draggable="false" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                    <Box sx={{ position: "absolute", inset: "auto 0 0", p: 1.5, pt: 4, background: "linear-gradient(transparent, rgba(0,0,0,.96))", textAlign: "center" }}>
+                      <Typography sx={{ fontFamily: "Georgia, serif", fontWeight: 800, letterSpacing: 0.5, textShadow: "0 2px 8px #000", color: "#fff" }}>{carta.titulo || " "}</Typography>
+                    </Box>
+                    {ativa && <Box sx={{ position: "absolute", top: 8, right: 8, display: "flex", gap: 0.5 }}>
+                      <Tooltip title="Enviar imagem ao chat"><IconButton size="small" onClick={e => { e.stopPropagation(); enviarCartaAoChat(carta); }} sx={{ bgcolor: "#0369a1dd", color: "#fff", "&:hover": { bgcolor: "#0284c7" } }}><SendIcon fontSize="small" /></IconButton></Tooltip>
+                      {isMaster && <><Tooltip title="Editar carta"><IconButton size="small" onClick={e => { e.stopPropagation(); abrirEditorCarta(carta, idx); }} sx={{ bgcolor: "#854d0edd", color: "#fff" }}><EditIcon fontSize="small" /></IconButton></Tooltip><Tooltip title="Excluir carta"><IconButton size="small" onClick={e => { e.stopPropagation(); excluirCartaGaleria(idx); }} sx={{ bgcolor: "#991b1bdd", color: "#fff" }}><DeleteIcon fontSize="small" /></IconButton></Tooltip></>}
+                    </Box>}
+                  </Box>;
+                })}
+                {imagensPerfil.length > 1 && <IconButton onClick={() => navegarGaleria(1)} sx={{ position: "absolute", right: { xs: 0, md: 24 }, zIndex: 5, bgcolor: "#0f172acc", color: "#fff", border: "1px solid #38bdf866", "&:hover": { bgcolor: "#164e63" } }}><ChevronRightIcon /></IconButton>}
+              </Box>
+              <Box sx={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 0.8, mt: 2, flexWrap: "wrap" }}>
+                {imagensPerfil.map((_, idx) => <Box key={idx} onClick={() => setGaleriaIndex(idx)} sx={{ width: idx === galeriaIndex ? 11 : 8, height: idx === galeriaIndex ? 11 : 8, borderRadius: "50%", cursor: "pointer", bgcolor: idx === galeriaIndex ? auraCor : "#64748b", boxShadow: idx === galeriaIndex ? `0 0 10px ${auraCor}` : "none", transition: "all .2s" }} />)}
+              </Box>
+            </>
+          )}
+          {isMaster && <Button onClick={() => abrirEditorCarta()} startIcon={<AddIcon />} variant="outlined" sx={{ mt: 2, color: "#7dd3fc", borderColor: "#0ea5e9" }}>Adicionar imagem à galeria</Button>}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!cartaEditando} onClose={() => setCartaEditando(null)} maxWidth="xs" fullWidth PaperProps={{ sx: { bgcolor: "#0f172a", color: "#fff", border: "1px solid #334155" } }}>
+        <DialogTitle>{cartaEditando?.index == null ? "Adicionar carta" : "Editar carta"}</DialogTitle>
+        <DialogContent><Box sx={{ display: "flex", flexDirection: "column", gap: 2, mt: 1 }}>
+          <TextField label="Título da carta" value={cartaTitulo} onChange={e => setCartaTitulo(e.target.value)} fullWidth InputProps={{ sx: { color: "#fff" } }} InputLabelProps={{ sx: { color: "#94a3b8" } }} />
+          {cartaUrl && <img src={cartaUrl} alt="Prévia" style={{ width: "100%", maxHeight: 220, objectFit: "contain", borderRadius: 8 }} />}
+          <Button component="label" variant="outlined" startIcon={<ImageIcon />} disabled={salvandoCarta} sx={{ color: "#7dd3fc", borderColor: "#0ea5e9" }}>{salvandoCarta ? "Enviando..." : cartaUrl ? "Trocar imagem" : "Enviar imagem"}<input hidden type="file" accept="image/*" onChange={uploadImagemCarta} /></Button>
+          <TextField label="Ou cole o link direto da imagem" value={cartaUrl} onChange={e => setCartaUrl(e.target.value.trim())} fullWidth size="small" placeholder="https://..." InputProps={{ sx: { color: "#fff" } }} InputLabelProps={{ sx: { color: "#94a3b8" } }} />
+        </Box></DialogContent>
+        <DialogActions><Button onClick={() => setCartaEditando(null)} sx={{ color: "#94a3b8" }}>Cancelar</Button><Button onClick={salvarCartaGaleria} disabled={salvandoCarta || !cartaUrl} variant="contained">Salvar carta</Button></DialogActions>
+      </Dialog>
+
+      {/* LIGHTBOX - PORTAL DIRETO NO BODY PARA FICAR ACIMA DO MODAL DA GALERIA */}
+      {lightboxImage && createPortal(
+        <Box
+          onClick={() => setLightboxImage(null)}
+          sx={{
+            position: "fixed",
+            inset: 0,
+            width: "100vw",
+            height: "100dvh",
+            bgcolor: "rgba(0,0,0,0.97)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 2147483647,
+            overflow: "hidden",
+            isolation: "isolate",
+          }}
+        >
+          <Typography sx={{ position: "absolute", top: 18, left: 22, color: "#cbd5e1", fontSize: 12, letterSpacing: 0.5, zIndex: 2, pointerEvents: "none" }}>
+            ROLE O SCROLL PARA ZOOM • ARRASTE PARA MOVER
+          </Typography>
+          <Box onClick={e => e.stopPropagation()} sx={{ position: "absolute", top: 12, right: 16, zIndex: 3, display: "flex", gap: 0.5, bgcolor: "#0f172acc", border: "1px solid #64748b66", borderRadius: 2, p: 0.5 }}>
+            <IconButton size="small" onClick={() => setZoom(z => Math.min(5, Number((z + 0.25).toFixed(2))))} sx={{ color: "#fff" }}><AddIcon /></IconButton>
+            <Typography sx={{ color: "#fff", alignSelf: "center", minWidth: 42, textAlign: "center", fontSize: 12 }}>{Math.round(zoom * 100)}%</Typography>
+            <IconButton size="small" onClick={() => setZoom(z => Math.max(0.5, Number((z - 0.25).toFixed(2))))} sx={{ color: "#fff" }}><RemoveIcon /></IconButton>
+            <IconButton size="small" onClick={() => setZoom(1)} sx={{ color: "#fff" }}><RestartAltIcon /></IconButton>
+            <IconButton size="small" onClick={() => setLightboxImage(null)} sx={{ color: "#fff" }}><CloseIcon /></IconButton>
+          </Box>
           <LightboxImage src={lightboxImage} zoom={zoom} setZoom={setZoom} />
-        </Box>
+        </Box>,
+        document.body
       )}
     </Paper>,
     document.body
@@ -991,7 +1277,7 @@ function PerfilDetalhado({ isMaster = false, visible = false, onClose = () => {}
   const [janelasAbertas, setJanelasAbertas] = useState({});
   const [modalOpen, setModalOpen] = useState(false);
   const [editandoPerfil, setEditandoPerfil] = useState(null);
-  const [novoPerfil, setNovoPerfil] = useState({ nome: "", tipo: "npc_secundario", foto: "", fichaEmail: "", descricao: "", biografiaWiki: "", dataNascimento: "", dataFalecimento: "", status: "vivo", habilidades: [] });
+  const [novoPerfil, setNovoPerfil] = useState({ nome: "", alcunha: "", tipo: "npc_secundario", foto: "", galeria: [], fichaEmail: "", descricao: "", biografiaWiki: "", dataNascimento: "", dataFalecimento: "", status: "vivo", habilidades: [] });
   const [termoBusca, setTermoBusca] = useState("");
   const [minimizado, setMinimizado] = useState(false);
   const [posicao, setPosicao] = useState({ x: window.innerWidth - 500, y: 80 });
@@ -1110,7 +1396,7 @@ function PerfilDetalhado({ isMaster = false, visible = false, onClose = () => {}
       }
       setModalOpen(false);
       setEditandoPerfil(null);
-      setNovoPerfil({ nome: "", tipo: "npc_secundario", foto: "", fichaEmail: "", descricao: "", biografiaWiki: "", dataNascimento: "", dataFalecimento: "", status: "vivo", habilidades: [] });
+      setNovoPerfil({ nome: "", alcunha: "", tipo: "npc_secundario", foto: "", galeria: [], fichaEmail: "", descricao: "", biografiaWiki: "", dataNascimento: "", dataFalecimento: "", status: "vivo", habilidades: [] });
     } catch (err) { alert("Erro ao salvar perfil."); }
   };
 
@@ -1185,7 +1471,7 @@ function PerfilDetalhado({ isMaster = false, visible = false, onClose = () => {}
           <Box sx={{ display: "flex", gap: 0.5 }}>
             {isMaster && (
               <Button size="small" variant="contained" startIcon={<AddIcon />}
-                onClick={() => { setEditandoPerfil(null); setNovoPerfil({ nome: "", tipo: "npc_secundario", foto: "", fichaEmail: "", descricao: "", biografiaWiki: "", dataNascimento: "", dataFalecimento: "", status: "vivo", habilidades: [] }); setModalOpen(true); }}
+                onClick={() => { setEditandoPerfil(null); setNovoPerfil({ nome: "", alcunha: "", tipo: "npc_secundario", foto: "", galeria: [], fichaEmail: "", descricao: "", biografiaWiki: "", dataNascimento: "", dataFalecimento: "", status: "vivo", habilidades: [] }); setModalOpen(true); }}
                 sx={{ bgcolor: "#4caf50", fontSize: "0.65rem", mr: 1 }}>Novo</Button>
             )}
             <IconButton size="small" onClick={() => setMinimizado(!minimizado)} sx={{ color: "#fff", p: 0.5 }}>{minimizado ? "□" : "−"}</IconButton>
@@ -1234,6 +1520,7 @@ function PerfilDetalhado({ isMaster = false, visible = false, onClose = () => {}
                             primary={
                               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
                                 <Typography sx={{ color: "#fff", fontSize: "0.8rem", fontWeight: 'bold' }}>{p.nome}</Typography>
+                                {(p.alcunha || p.titulo) && <Typography sx={{ color: "#f0c674", fontSize: "0.7rem", fontFamily: "Georgia, serif", fontStyle: "italic" }}>「{p.alcunha || p.titulo}」</Typography>}
                                 {posicao && (
                                   <Chip 
                                     label={`#${posicao}`} 
@@ -1301,6 +1588,8 @@ function PerfilDetalhado({ isMaster = false, visible = false, onClose = () => {}
           <Box sx={{ display: "flex", flexDirection: "column", gap: 2, mt: 1 }}>
             <TextField label="Nome" fullWidth value={novoPerfil.nome} onChange={e => setNovoPerfil(p => ({ ...p, nome: e.target.value }))}
               InputProps={{ style: { color: '#fff' } }} InputLabelProps={{ style: { color: '#94a3b8' } }} />
+            <TextField label="Alcunha / Título (opcional)" placeholder="Ex.: O Lobo de Ferro" fullWidth value={novoPerfil.alcunha || ""} onChange={e => setNovoPerfil(p => ({ ...p, alcunha: e.target.value }))}
+              InputProps={{ style: { color: '#f0c674', fontFamily: 'Georgia, serif', fontStyle: 'italic' } }} InputLabelProps={{ style: { color: '#f0c674' } }} />
             
             <FormControl fullWidth>
               <InputLabel sx={{ color: '#94a3b8' }}>Tipo de Perfil</InputLabel>
